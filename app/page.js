@@ -1,5 +1,5 @@
 'use client';
-import { queueHouseGps } from '@/lib/house-gps.mjs';
+import { acquireAccurateGpsPosition, formatGpsError, formatGpsProgress, queueHouseGps } from '@/lib/house-gps.mjs';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
@@ -76,7 +76,9 @@ export default function SurveyPage() {
 
   // 🟢 เพิ่ม State สำหรับสถานะปุ่มดึงพิกัด GPS
   const [savingGps, setSavingGps] = useState(false);
+  const gpsAbortRef = useRef(null);
   const autoSearchedRef = useRef(false);
+  useEffect(() => () => gpsAbortRef.current?.abort(), []);
 
   // ✅ จำกัดหมู่สำหรับ vhv
   const allowedMoos = user?.role === 'vhv' ? String(user.moo || '').split(',').map(m => m.trim()).filter(Boolean) : null;
@@ -411,39 +413,74 @@ const submitVhvChange = async () => {
     } finally { setSavingGps(false); }
   };
 
-  const handleSaveGPS = () => {
+  const handleSaveGPS = async () => {
+    if (savingGps) return;
     if (!navigator.geolocation) {
-      swal({ icon: 'error', title: 'ไม่รองรับ GPS', text: 'เบราว์เซอร์หรือมือถือของคุณไม่รองรับการดึงพิกัด' });
+      const errInfo = formatGpsError({ code: 'GPS_UNSUPPORTED' });
+      swal({ icon: 'error', ...errInfo });
       return;
     }
 
     setSavingGps(true);
-    showLoading('กำลังค้นหาสัญญาณ GPS...');
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    gpsAbortRef.current = controller;
+    let gpsSettled = false;
 
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        closeLoading();
-        try {
-          await queueHouseGps({supabase,swal,moo,house,coords:position.coords});
-          await searchDataSilent();
-        } catch(error) {
-          const detail=String(error?.message||'');
-          const text=detail.includes('GPS_ACCURACY')?'กรุณาลองในที่โล่ง พิกัดต้องคลาดเคลื่อนไม่เกิน 100 เมตร':detail.includes('GPS_SNAPSHOT_REQUIRED')?'ต้องอ่านข้อมูลอ้างอิงบ้านจาก HOSxP ใหม่ก่อน':detail.includes('HOUSE_NOT_UNIQUE')?'ไม่พบบ้านที่ตรงกันเพียงหลังเดียวใน HOSxP':detail.includes('house_gps_pending')?'บ้านนี้มีคิวรอส่งอยู่แล้ว':'กรุณาตรวจสิทธิ์ การติดตั้ง migration และคิวพิกัดบ้าน';
-          await swal({icon:'error',title:'บันทึกพิกัดไม่สำเร็จ',text});
-        } finally { setSavingGps(false); }
+    const S = getSwal();
+    const updateWatchModal = (progress) => {
+      const container = S?.getHtmlContainer?.()?.querySelector('#gps-watch-status');
+      if (!container) return;
+      const toneColors = { success: '#047857', warning: '#b45309', muted: '#334155' };
+      const headEl = container.children[0];
+      const detailEl = container.children[1];
+      if (headEl) {
+        headEl.textContent = progress.headline;
+        headEl.style.color = toneColors[progress.tone] || '#334155';
+      }
+      if (detailEl) {
+        detailEl.textContent = progress.detail;
+      }
+    };
 
-      },
-      (error) => {
-        closeLoading();
-        setSavingGps(false);
-        let msg = 'เกิดข้อผิดพลาดในการดึงพิกัด';
-        if (error.code === 1) msg = 'คุณไม่อนุญาตให้เข้าถึงตำแหน่ง (กรุณาเปิด GPS และอนุญาตให้เว็บเข้าถึง)';
-        if (error.code === 2) msg = 'ไม่สามารถระบุตำแหน่งได้ (อาจอยู่ในที่อับสัญญาณ)';
-        if (error.code === 3) msg = 'หมดเวลาเชื่อมต่อ GPS';
-        swal({ icon: 'error', title: 'ดึงพิกัดไม่สำเร็จ', text: msg });
-      },
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
-    );
+    if (S) {
+      S.fire({
+        title: 'กำลังค้นหาสัญญาณ GPS...',
+        html: '<div id="gps-watch-status" style="font-size:0.95rem;line-height:1.6;"><div style="font-weight:700;color:#334155;">กำลังค้นหาสัญญาณดาวเทียม GPS...</div><div style="color:#64748b;font-size:0.85rem;margin-top:4px;">กรุณายืนนิ่งในที่โล่ง (สูงสุด 15 วินาที)</div></div>',
+        allowOutsideClick: false,
+        showConfirmButton: false,
+        showCancelButton: true,
+        cancelButtonText: 'ยกเลิก',
+        didOpen: () => {
+          S.showLoading();
+          S.getCancelButton?.()?.removeAttribute?.('disabled');
+        },
+      }).then((res) => {
+        if (!gpsSettled && (res?.dismiss === S.DismissReason?.cancel || res?.dismiss === S.DismissReason?.esc)) {
+          controller?.abort();
+        }
+      });
+    }
+
+    try {
+      const coords = await acquireAccurateGpsPosition({
+        signal: controller?.signal,
+        onProgress: (state) => updateWatchModal(formatGpsProgress(state)),
+      });
+      gpsSettled = true;
+      closeLoading();
+      if (await queueHouseGps({ supabase, swal, moo, house, coords })) {
+        await searchDataSilent();
+      }
+    } catch (error) {
+      gpsSettled = true;
+      closeLoading();
+      if (error?.code === 'GPS_ABORTED') return;
+      const { title, text } = formatGpsError(error);
+      await swal({ icon: 'error', title, text });
+    } finally {
+      if (gpsAbortRef.current === controller) gpsAbortRef.current = null;
+      setSavingGps(false);
+    }
   };
 
   // ✅ เพิ่มผู้อาศัยใหม่
