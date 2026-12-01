@@ -248,11 +248,13 @@ export default function ScreeningPage() {
       <div className="container survey-page screening-mobile py-3" style={{maxWidth:900}}>
         <h5 className="text-center mb-3 fw-bold" style={{color:'var(--primary)'}}><i className="fa-solid fa-clipboard-check"/> บันทึกผลการคัดกรอง</h5>
 
-        <div className="d-flex gap-2 mb-3">
-          <a href="/" className="btn btn-outline-primary btn-sm flex-fill rounded-pill"><i className="fa-solid fa-magnifying-glass"/> สำรวจ</a>
-          <a href="/dashboard" className="btn btn-outline-primary btn-sm flex-fill rounded-pill"><i className="fa-solid fa-chart-line"/> Dashboard</a>
-          <span className="btn btn-sm flex-fill rounded-pill text-white" style={{background:'var(--primary)'}}><i className="fa-solid fa-clipboard-check"/> คัดกรอง</span>
-        </div>
+        {user.role !== 'vhv' && (
+          <div className="d-flex gap-2 mb-3">
+            <a href="/" className="btn btn-outline-primary btn-sm flex-fill rounded-pill"><i className="fa-solid fa-magnifying-glass"/> สำรวจ</a>
+            <a href="/dashboard" className="btn btn-outline-primary btn-sm flex-fill rounded-pill"><i className="fa-solid fa-chart-line"/> Dashboard</a>
+            <span className="btn btn-sm flex-fill rounded-pill text-white" style={{background:'var(--primary)'}}><i className="fa-solid fa-clipboard-check"/> คัดกรอง</span>
+          </div>
+        )}
 
         {/* Main Mode & KPI Buttons */}
         <div className="card border-0 shadow-sm mb-3 p-3" style={{borderRadius:14}}>

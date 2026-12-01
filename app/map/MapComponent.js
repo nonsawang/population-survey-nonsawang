@@ -478,7 +478,7 @@ export default function MapComponent() {
 
   return (
     <>
-      <div className="container-fluid p-0" style={{ height: 'calc(100vh - 60px)', width: '100%', position: 'relative' }}>
+      <div className="container-fluid p-0 gis-map-shell" style={{ height: 'calc(100vh - 60px)', width: '100%', position: 'relative' }}>
         {/* 🟢 แถบควบคุมตัวกรองใบงานบนแผนที่ (เชื่อมกับ Dashboard Drill-down) */}
         <div className="gis-mobile-summary">
           <span>{selectedMoo === 'ALL' ? 'ทุกหมู่' : 'ม.' + selectedMoo} • {selectedFilter === 'ALL' ? 'ทุกกลุ่ม' : FILTER_LABELS[selectedFilter]} • {loadState === 'ready' ? visibleHouses.length + ' หลัง' : 'กำลังโหลด'}</span>

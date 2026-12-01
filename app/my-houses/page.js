@@ -32,31 +32,8 @@ export default function MyHousesPage() {
   return (
     <>
       <TopBar />
-      <main className="container survey-page py-3 py-md-4">
-        {/* ส่วนหัวต้อนรับ อสม. ตัวหนังสือใหญ่ ปุ่มดูวิดีโอสอนใช้งานกดง่าย */}
-        <div
-          className="card border-0 shadow-sm mb-3"
-          style={{ borderRadius: 16, background: 'white' }}
-        >
-          <div className="card-body p-3 d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <div>
-              <h1 className="h4 fw-bold text-dark mb-1">
-                👩‍⚕️ บ้านที่ฉันรับผิดชอบ
-              </h1>
-              <div className="text-muted" style={{ fontSize: '.96rem' }}>
-                อสม. <strong className="text-primary">{user.displayName}</strong>{' '}
-                {user.moo && <span>(หมู่ที่ {user.moo})</span>}
-              </div>
-            </div>
-            <a
-              href="/vhv-guide"
-              className="btn btn-outline-success rounded-pill px-3 fw-bold d-flex align-items-center"
-              style={{ minHeight: 44, fontSize: '.95rem' }}
-            >
-              <i className="fa-solid fa-circle-play me-2" /> วิดีโอสอนใช้งาน อสม.
-            </a>
-          </div>
-        </div>
+      <main className="container survey-page is-vhv-clean py-3">
+        <h1 className="visually-hidden">บ้านที่ฉันรับผิดชอบ</h1>
 
         <PendingTransfersBanner
           user={user}
@@ -66,12 +43,12 @@ export default function MyHousesPage() {
 
         <MyHouseSurveyProgress user={user} refreshKey={refreshKey} />
 
-        <details className="mt-4">
+        <details className="mt-3">
           <summary
             className="text-muted small py-2"
             style={{ cursor: 'pointer' }}
           >
-            🖨️ พิมพ์ใบงานกระดาษ / ดูตารางแยกตามประเภทอยู่อาศัย (สำหรับพิมพ์ออกกระดาษ)
+            🖨️ พิมพ์ใบงานกระดาษ / ดูตารางแยกตามประเภทอยู่อาศัย
           </summary>
           <SurveyWorkPanel
             user={user}

@@ -158,12 +158,12 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
   const current = Math.min(page, pages);
 
   return (
-    <section className="my-3">
+    <section className="my-1">
       {busy ? (
-        <div className="card border-0 shadow-sm p-4 text-center" style={{ borderRadius: 16 }}>
+        <div className="card border shadow-sm p-4 text-center bg-white" style={{ borderRadius: 16 }}>
           <div role="status" className="py-3">
             <span className="spinner-border text-primary me-2" />
-            <span className="fw-bold" style={{ fontSize: '1.05rem' }}>
+            <span className="fw-bold" style={{ fontSize: '1.02rem' }}>
               กำลังโหลดรายชื่อบ้านที่คุณรับผิดชอบ…
             </span>
           </div>
@@ -181,49 +181,42 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
         </div>
       ) : (
         <>
-          {/* 1. กล่องสรุปความคืบหน้าแบบหลอดพลัง (Progress Bar) เข้าใจใน 1 วินาที */}
+          {/* 1. หัวหน้า /my-houses แบบกะทัดรัด 1 บล็อก เห็นการ์ดบ้านทันที */}
           <div
-            className="card border-0 shadow-sm mb-3"
+            className="card bg-white mb-3"
             style={{
               borderRadius: 16,
-              background: 'linear-gradient(135deg, #f0fdf4 0%, #eff6ff 100%)',
+              border: '1px solid #e2e8f0',
+              boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
             }}
           >
-            <div className="card-body p-3 p-md-4">
-              <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
-                <div>
-                  <div className="fw-bold text-dark" style={{ fontSize: '1.15rem' }}>
-                    🏡 บ้านในความรับผิดชอบทั้งหมด {houseCounts.total} หลัง
-                  </div>
-                  <div className="mt-1" style={{ fontSize: '1rem' }}>
-                    <span className="text-success fw-bold">
-                      ✅ สำรวจครบแล้ว {houseCounts.complete} หลัง
-                    </span>
-                    {' • '}
-                    <span
-                      className={
-                        houseCounts.pending > 0 ? 'text-danger fw-bold' : 'text-muted'
-                      }
-                    >
-                      ⏳ เหลือต้องสำรวจอีก {houseCounts.pending} หลัง
-                    </span>
-                  </div>
+            <div className="card-body p-3 d-flex flex-column gap-2">
+              <div className="d-flex justify-content-between align-items-center gap-2">
+                <span className="fw-bold text-dark" style={{ fontSize: '1rem' }}>
+                  บ้านของฉัน ({houseCounts.total} หลัง)
+                </span>
+                <div className="d-flex align-items-center gap-2">
+                  <span className="fw-bold" style={{ fontSize: '.86rem', color: '#047857' }}>
+                    เสร็จ {houseCounts.complete}/{houseCounts.total} ({houseCounts.pct}%)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-light border px-2"
+                    style={{ minHeight: 34, borderRadius: 10 }}
+                    disabled={busy}
+                    aria-label="โหลดข้อมูลใหม่"
+                    title="โหลดข้อมูลใหม่"
+                    onClick={() => setRetry((v) => v + 1)}
+                  >
+                    <i className="fa-solid fa-rotate" aria-hidden="true" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-white bg-white border rounded-pill px-3 fw-bold"
-                  style={{ minHeight: 38 }}
-                  disabled={busy}
-                  onClick={() => setRetry((v) => v + 1)}
-                >
-                  🔄 โหลดข้อมูลใหม่
-                </button>
               </div>
 
-              {/* หลอดความคืบหน้า */}
+              {/* หลอดความคืบหน้าบางคลีน */}
               <div
-                className="progress bg-white border"
-                style={{ height: 18, borderRadius: 999 }}
+                className="progress"
+                style={{ height: 8, borderRadius: 999, background: '#f1f5f9' }}
                 role="progressbar"
                 aria-label="ความคืบหน้าการสำรวจบ้าน"
                 aria-valuenow={houseCounts.pct}
@@ -231,74 +224,63 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
                 aria-valuemax={100}
               >
                 <div
-                  className="progress-bar bg-success fw-bold"
-                  style={{ width: `${houseCounts.pct}%`, fontSize: '.78rem' }}
-                >
-                  {houseCounts.pct >= 15 ? `${houseCounts.pct}%` : ''}
-                </div>
+                  className="progress-bar"
+                  style={{ width: `${houseCounts.pct}%`, background: '#059669' }}
+                />
               </div>
 
-              {/* รายละเอียดจำนวนรายคน (พับเก็บไว้ให้ไม่รก แต่กดดูได้) */}
-              <details className="mt-2 small">
-                <summary className="text-muted fw-semibold" style={{ cursor: 'pointer' }}>
-                  📊 ดูยอดสรุปรายคน (ทั้งหมด {totals.total} คน — ครบแล้ว {totals.done} คน • ค้าง{' '}
-                  {totals.pending} คน)
+              <details className="small">
+                <summary className="text-muted" style={{ cursor: 'pointer', fontSize: '.82rem' }}>
+                  ดูยอดสรุปรายคน ({totals.total} คน — ครบ {totals.done} • ค้าง {totals.pending})
                 </summary>
                 <div className="row g-2 mt-1">
                   <div className="col-6 col-sm-3">
-                    <div className="p-2 rounded-3 bg-white border">
-                      <div className="text-success fw-bold">✅ ยืนยันครบ</div>
-                      <div className="fs-6 fw-bold">{totals.done} คน</div>
+                    <div className="p-2 rounded-3 bg-light border">
+                      <div className="text-success fw-bold" style={{ fontSize: '.8rem' }}>ยืนยันครบ</div>
+                      <div className="fw-bold">{totals.done} คน</div>
                     </div>
                   </div>
                   <div className="col-6 col-sm-3">
-                    <div className="p-2 rounded-3 bg-white border">
-                      <div className="text-secondary fw-bold">⚪ ยังไม่เริ่ม</div>
-                      <div className="fs-6 fw-bold">{totals.notStarted} คน</div>
+                    <div className="p-2 rounded-3 bg-light border">
+                      <div className="text-secondary fw-bold" style={{ fontSize: '.8rem' }}>ยังไม่เริ่ม</div>
+                      <div className="fw-bold">{totals.notStarted} คน</div>
                     </div>
                   </div>
                   <div className="col-6 col-sm-3">
-                    <div className="p-2 rounded-3 bg-white border">
-                      <div className="text-info-emphasis fw-bold">🔵 รอกดยืนยัน</div>
-                      <div className="fs-6 fw-bold">{totals.awaitingConfirm} คน</div>
+                    <div className="p-2 rounded-3 bg-light border">
+                      <div className="text-primary fw-bold" style={{ fontSize: '.8rem' }}>รอกดยืนยัน</div>
+                      <div className="fw-bold">{totals.awaitingConfirm} คน</div>
                     </div>
                   </div>
                   <div className="col-6 col-sm-3">
-                    <div className="p-2 rounded-3 bg-white border">
-                      <div className="text-warning-emphasis fw-bold">🟠 ข้อมูลไม่ครบ</div>
-                      <div className="fs-6 fw-bold">{totals.incomplete} คน</div>
+                    <div className="p-2 rounded-3 bg-light border">
+                      <div className="text-warning-emphasis fw-bold" style={{ fontSize: '.8rem' }}>ข้อมูลไม่ครบ</div>
+                      <div className="fw-bold">{totals.incomplete} คน</div>
                     </div>
                   </div>
                 </div>
               </details>
-            </div>
-          </div>
 
-          {/* 2. ช่องพิมพ์เลขที่บ้านตัวใหญ่ + แป้นตัวเลขด่วน */}
-          <div
-            className="card border-0 shadow-sm mb-3"
-            style={{ borderRadius: 16 }}
-          >
-            <div className="card-body p-3">
-              <label
-                htmlFor="quick-house-search"
-                className="fw-bold text-dark mb-2 d-block"
-                style={{ fontSize: '1rem' }}
-              >
-                🔍 ค้นหาเลขที่บ้านด่วน (พิมพ์เลขบ้านแล้วแตะเข้าบ้านได้เลย)
-              </label>
+              {/* ช่องพิมพ์เลขที่บ้าน */}
               <div className="input-group">
+                <span
+                  className="input-group-text bg-light border-end-0 text-muted"
+                  style={{ borderRadius: '12px 0 0 12px' }}
+                >
+                  <i className="fa-solid fa-magnifying-glass" aria-hidden="true" />
+                </span>
                 <input
                   id="quick-house-search"
                   type="search"
                   inputMode="tel"
-                  className="form-control fw-bold"
+                  aria-label="ค้นหาเลขที่บ้าน"
+                  className="form-control fw-semibold bg-light border-start-0"
                   style={{
-                    minHeight: 52,
-                    fontSize: '1.2rem',
-                    borderRadius: searchHouse ? '12px 0 0 12px' : 12,
+                    minHeight: 46,
+                    fontSize: '1rem',
+                    borderRadius: searchHouse ? 0 : '0 12px 12px 0',
                   }}
-                  placeholder="พิมพ์เลขที่บ้าน เช่น 24/1..."
+                  placeholder="ค้นหาเลขที่บ้าน เช่น 24/1..."
                   value={searchHouse}
                   onChange={(e) => {
                     setSearchHouse(e.target.value);
@@ -309,90 +291,86 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
                   <button
                     type="button"
                     className="btn btn-outline-secondary fw-bold px-3"
-                    style={{ minHeight: 52, borderRadius: '0 12px 12px 0' }}
+                    style={{ minHeight: 46, borderRadius: '0 12px 12px 0' }}
                     onClick={() => {
                       setSearchHouse('');
                       setPage(1);
                     }}
                   >
-                    ✖ ล้าง
+                    ล้าง
                   </button>
                 )}
+              </div>
+
+              {/* ตัวกรองแบบ Segmented 3 แท็บ */}
+              <div
+                className="d-grid gap-1 p-1 rounded-3"
+                role="group"
+                aria-label="ตัวกรองบ้าน"
+                style={{
+                  gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                  background: '#f1f5f9',
+                }}
+              >
+                {[
+                  { key: 'pending', label: 'ค้าง', count: houseCounts.pending, color: '#b45309' },
+                  { key: 'complete', label: 'เสร็จ', count: houseCounts.complete, color: '#047857' },
+                  { key: 'all', label: 'ทั้งหมด', count: houseCounts.total, color: '#1d4ed8' },
+                ].map((item) => {
+                  const active = filter === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        setFilter(item.key);
+                        setPage(1);
+                      }}
+                      className={`btn btn-sm fw-bold border-0 ${
+                        active ? 'bg-white shadow-sm' : 'bg-transparent text-secondary'
+                      }`}
+                      style={{
+                        minHeight: 38,
+                        borderRadius: 9,
+                        fontSize: '.86rem',
+                        color: active ? item.color : undefined,
+                      }}
+                    >
+                      {item.label} ({item.count})
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
 
-          {/* 3. ปุ่มกรองใหญ่ 3 ปุ่ม เข้าใจง่าย */}
-          <div className="row g-2 mb-3" role="group" aria-label="ตัวกรองบ้าน">
-            {[
-              {
-                key: 'pending',
-                label: '🟠 ยังทำไม่เสร็จ',
-                count: houseCounts.pending,
-                activeClass: 'btn-warning text-dark border-warning shadow-sm',
-              },
-              {
-                key: 'complete',
-                label: '🟢 ทำเสร็จครบแล้ว',
-                count: houseCounts.complete,
-                activeClass: 'btn-success text-white border-success shadow-sm',
-              },
-              {
-                key: 'all',
-                label: '🏠 ดูทั้งหมด',
-                count: houseCounts.total,
-                activeClass: 'btn-primary text-white border-primary shadow-sm',
-              },
-            ].map((item) => {
-              const active = filter === item.key;
-              return (
-                <div key={item.key} className="col-4">
-                  <button
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setFilter(item.key);
-                      setPage(1);
-                    }}
-                    className={`btn w-100 fw-bold py-2 px-1 h-100 d-flex flex-column align-items-center justify-content-center ${
-                      active ? item.activeClass : 'bg-white border text-dark'
-                    }`}
-                    style={{ minHeight: 60, borderRadius: 14, fontSize: '.92rem' }}
-                  >
-                    <span>{item.label}</span>
-                    <span className="fs-6 fw-bold mt-1">({item.count} หลัง)</span>
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* 4. รายการการ์ดบ้านแบบแตะง่ายทั้งใบ */}
+          {/* 2. รายการการ์ดบ้านพื้นขาวคลีน แตะเข้าบ้านได้ทั้งใบ */}
           {!visible.length ? (
             <div
-              className="card border-0 shadow-sm p-4 text-center bg-white"
-              style={{ borderRadius: 16 }}
+              className="card bg-white p-4 text-center"
+              style={{ borderRadius: 16, border: '1px solid #e2e8f0' }}
             >
-              <div className="fs-1 mb-2">{filter === 'pending' && houseCounts.total > 0 ? '🎉' : '🏡'}</div>
-              <div className="fw-bold text-dark" style={{ fontSize: '1.1rem' }}>
+              <div className="fs-2 mb-2">{filter === 'pending' && houseCounts.total > 0 ? '🎉' : '🏡'}</div>
+              <div className="fw-bold text-dark" style={{ fontSize: '1rem' }}>
                 {filter === 'pending' && houseCounts.total > 0 && !searchHouse
-                  ? 'ยอดเยี่ยมมาก! คุณสำรวจบ้านครบทุกหลังแล้ว'
-                  : 'ไม่พบบ้านตามคำค้นหาหรือตัวกรองที่เลือก'}
+                  ? 'สำรวจบ้านครบทุกหลังแล้ว'
+                  : 'ไม่พบบ้านเลขที่ตรงกับตัวกรอง'}
               </div>
               {filter === 'pending' && houseCounts.complete > 0 && (
                 <button
                   type="button"
                   className="btn btn-outline-primary rounded-pill px-4 fw-bold mt-3 align-self-center"
-                  style={{ minHeight: 46 }}
+                  style={{ minHeight: 44 }}
                   onClick={() => setFilter('all')}
                 >
-                  🏠 กดดูบ้านทั้งหมด ({houseCounts.total} หลัง)
+                  ดูบ้านทั้งหมด ({houseCounts.total} หลัง)
                 </button>
               )}
             </div>
           ) : (
             <>
-              <div className="d-flex flex-column gap-3 mb-3">
+              <div className="d-flex flex-column gap-2 mb-3">
                 {visible.slice((current - 1) * 20, current * 20).map((h) => {
                   const pendingMembers = h.members.filter((p) => p.status !== 'complete');
                   const firstPendingId = pendingMembers[0]?.person_id;
@@ -404,129 +382,115 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
                     .map((p) => `${p.title || ''}${p.fname || ''}`.trim())
                     .filter(Boolean);
 
-                  return (
-                    <article
-                      key={h.key}
-                      className="card border-0 shadow-sm bg-white overflow-hidden"
-                      style={{
-                        borderRadius: 16,
-                        borderLeft: h.pending > 0 ? '6px solid #f59e0b' : '6px solid #16a34a',
-                      }}
-                    >
-                      <div className="card-body p-3">
-                        {/* แถวบน: เลขที่บ้านตัวใหญ่ + ป้ายสถานะ */}
-                        <div className="d-flex justify-content-between align-items-start gap-2">
-                          <div>
-                            <h3 className="fw-bold text-dark mb-1" style={{ fontSize: '1.25rem' }}>
-                              🏡 บ้านเลขที่{' '}
-                              <span className="text-primary">{h.house || 'ไม่ระบุ'}</span>{' '}
-                              <span className="fs-6 fw-normal text-muted">(หมู่ {h.moo})</span>
-                            </h3>
-                            <div className="d-flex align-items-center gap-2 flex-wrap mt-1">
-                              <span
-                                className="badge bg-light text-dark border px-2 py-1"
-                                style={{ fontSize: '.85rem' }}
-                              >
-                                👨‍👩‍👧‍👦 สมาชิก {h.members.length} คน
-                              </span>
-                              {h.pinned ? (
-                                <span
-                                  className="badge bg-success-subtle text-success border border-success-subtle px-2 py-1"
-                                  style={{ fontSize: '.85rem' }}
-                                >
-                                  📍 มีพิกัดบ้านแล้ว
-                                </span>
-                              ) : (
-                                <span
-                                  className="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1"
-                                  style={{ fontSize: '.85rem' }}
-                                >
-                                  ⚠️ ยังไม่ได้ปักหมุดพิกัด
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="text-end" style={{ flexShrink: 0 }}>
-                            {h.pending > 0 ? (
-                              <span
-                                className="badge bg-warning text-dark px-3 py-2 rounded-pill fw-bold"
-                                style={{ fontSize: '.9rem' }}
-                              >
-                                ⏳ เหลือ {h.pending} คน
-                              </span>
-                            ) : (
-                              <span
-                                className="badge bg-success text-white px-3 py-2 rounded-pill fw-bold"
-                                style={{ fontSize: '.9rem' }}
-                              >
-                                ✅ ครบแล้ว
-                              </span>
-                            )}
-                          </div>
+                  const cardBody = (
+                    <div className="d-flex align-items-center justify-content-between gap-2 p-3">
+                      <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+                        <div className="d-flex align-items-baseline gap-2 flex-wrap">
+                          <span className="fw-bold text-dark" style={{ fontSize: '1.06rem' }}>
+                            บ้านเลขที่ <span className="text-primary">{h.house || 'ไม่ระบุ'}</span>
+                          </span>
+                          <span className="text-muted" style={{ fontSize: '.82rem' }}>
+                            หมู่ {h.moo} • {h.members.length} คน
+                          </span>
                         </div>
-
-                        {/* แสดงรายชื่อคนที่ยังค้างสั้นๆ อ่านง่าย */}
-                        {pendingMembers.length > 0 && (
-                          <div
-                            className="mt-2 p-2 px-3 rounded-3 bg-warning-subtle text-dark"
-                            style={{ fontSize: '.92rem' }}
+                        <div className="d-flex align-items-center gap-2 flex-wrap mt-1" style={{ fontSize: '.82rem' }}>
+                          <span
+                            className="fw-semibold"
+                            style={{ color: h.pending > 0 ? '#b45309' : '#047857' }}
                           >
-                            <strong>👉 คนที่ยังต้องตรวจ:</strong> {pendingNames.join(', ')}
-                            {pendingMembers.length > 3 &&
-                              ` และอีก ${pendingMembers.length - 3} คน`}
+                            {h.pending > 0
+                              ? `เหลือ ${h.pending}/${h.members.length} คน`
+                              : `ครบทุกคนแล้ว (${h.members.length} คน)`}
+                          </span>
+                          <span className="text-muted">•</span>
+                          <span style={{ color: h.pinned ? '#047857' : '#e11d48', fontWeight: h.pinned ? 500 : 600 }}>
+                            {h.pinned ? 'มีพิกัดแล้ว' : 'ยังไม่ปักหมุด'}
+                          </span>
+                        </div>
+                        {pendingNames.length > 0 && (
+                          <div
+                            className="text-muted text-truncate mt-1"
+                            style={{ fontSize: '.8rem' }}
+                          >
+                            รอตรวจ: {pendingNames.join(', ')}
+                            {pendingMembers.length > 3 && ` +อีก ${pendingMembers.length - 3}`}
                           </div>
                         )}
-
-                        {/* ปุ่มใหญ่เต็มความกว้าง กดเข้าบ้านได้ทันที */}
-                        <div className="mt-3">
-                          {canOpen ? (
-                            <Link
-                              href={targetUrl}
-                              className={`btn w-100 fw-bold d-flex align-items-center justify-content-center shadow-sm ${
-                                h.pending > 0 ? 'btn-primary text-white' : 'btn-outline-success'
-                              }`}
-                              style={{ minHeight: 50, fontSize: '1.02rem', borderRadius: 12 }}
-                            >
-                              {h.pending > 0
-                                ? `🏠 แตะเพื่อเข้าสำรวจบ้านนี้ (เหลือ ${h.pending} คน) ›`
-                                : '🏠 เปิดดูข้อมูลบ้านนี้ ›'}
-                            </Link>
-                          ) : (
-                            <div className="text-muted small">
-                              กรุณาแจ้งเจ้าหน้าที่ให้ระบุบ้านเลขที่ก่อน
-                            </div>
-                          )}
-                        </div>
+                        {!canOpen && (
+                          <div className="text-danger small mt-1">
+                            กรุณาแจ้งเจ้าหน้าที่ให้ระบุบ้านเลขที่ก่อน
+                          </div>
+                        )}
                       </div>
+
+                      {canOpen && (
+                        <span
+                          className={`btn btn-sm fw-bold px-3 ${
+                            h.pending > 0 ? 'btn-primary text-white' : 'btn-outline-success'
+                          }`}
+                          style={{
+                            borderRadius: 12,
+                            minHeight: 40,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            flexShrink: 0,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {h.pending > 0 ? 'เข้าสำรวจ ›' : 'เปิดดู ›'}
+                        </span>
+                      )}
+                    </div>
+                  );
+
+                  const cardStyle = {
+                    borderRadius: 14,
+                    background: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderLeft: h.pending > 0 ? '4px solid #f59e0b' : '4px solid #16a34a',
+                    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
+                  };
+
+                  return canOpen ? (
+                    <Link
+                      key={h.key}
+                      href={targetUrl}
+                      className="text-decoration-none d-block"
+                      style={cardStyle}
+                    >
+                      {cardBody}
+                    </Link>
+                  ) : (
+                    <article key={h.key} style={cardStyle}>
+                      {cardBody}
                     </article>
                   );
                 })}
               </div>
 
-              {/* ปุ่มเปลี่ยนหน้า ขนาดใหญ่ */}
+              {/* ปุ่มเปลี่ยนหน้า */}
               {pages > 1 && (
                 <div className="d-flex justify-content-between align-items-center bg-white p-2 rounded-3 shadow-sm border">
                   <button
                     type="button"
                     className="btn btn-outline-primary fw-bold px-3"
-                    style={{ minHeight: 46, borderRadius: 12 }}
+                    style={{ minHeight: 44, borderRadius: 12 }}
                     disabled={current === 1}
                     onClick={() => setPage(current - 1)}
                   >
-                    ⬅️ หน้าก่อน
+                    ‹ หน้าก่อน
                   </button>
-                  <span className="fw-bold text-dark" style={{ fontSize: '.98rem' }}>
+                  <span className="fw-bold text-dark" style={{ fontSize: '.94rem' }}>
                     หน้า {current} / {pages}
                   </span>
                   <button
                     type="button"
                     className="btn btn-outline-primary fw-bold px-3"
-                    style={{ minHeight: 46, borderRadius: 12 }}
+                    style={{ minHeight: 44, borderRadius: 12 }}
                     disabled={current === pages}
                     onClick={() => setPage(current + 1)}
                   >
-                    หน้าถัดไป ➡️
+                    หน้าถัดไป ›
                   </button>
                 </div>
               )}

@@ -116,7 +116,7 @@ export default function ChronicEditor({ value, onSave, disabled }) {
             disabled={disabled || busy}
             onClick={quickSaveNormal}
           >
-            {busy ? 'กำลังบันทึก…' : '✅ กดยืนยันว่า “ปกติ (ไม่มีโรค)”'}
+            {busy ? 'กำลังบันทึก…' : '✅ ปกติ (ไม่มีโรค)'}
           </button>
         )}
         <button
@@ -124,7 +124,7 @@ export default function ChronicEditor({ value, onSave, disabled }) {
           className={`btn fw-bold flex-grow-1 ${
             open ? 'btn-secondary' : 'btn-outline-primary'
           }`}
-          style={{ minHeight: 46, fontSize: '.95rem', borderRadius: 12 }}
+          style={{ minHeight: 46, fontSize: '.94rem', borderRadius: 12 }}
           aria-expanded={open}
           disabled={disabled || busy}
           onClick={() => {
@@ -135,7 +135,7 @@ export default function ChronicEditor({ value, onSave, disabled }) {
             setOpen(!open);
           }}
         >
-          {open ? 'ปิดหน้าต่างเลือกโรค ▲' : '💊 เลือก / แก้ไขโรคประจำตัว ▼'}
+          {open ? 'ปิดตัวเลือก ▲' : 'เลือก / แก้ไขโรค ▼'}
         </button>
       </div>
 

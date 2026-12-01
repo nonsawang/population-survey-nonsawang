@@ -1,6 +1,7 @@
 'use client';
 import { acquireAccurateGpsPosition, formatGpsError, formatGpsProgress, queueHouseGps } from '@/lib/house-gps.mjs';
 import { useState, useEffect, useMemo, useRef } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
@@ -51,6 +52,8 @@ export default function SurveyPage() {
   }, [results, progressRetry]);
   const [showGuide, setShowGuide] = useState(false);
   const [showSearchPanel, setShowSearchPanel] = useState(false);
+  const [houseMenuOpen, setHouseMenuOpen] = useState(false);
+  const houseMenuRef = useRef(null);
   const [searchTab, setSearchTab] = useState('house');
   const [vhvData, setVhvData] = useState({});
   const [moveTarget, setMoveTarget] = useState(null);
@@ -94,6 +97,34 @@ export default function SurveyPage() {
   useEffect(() => {
     if (!loading && user?.role === 'vhv' && !window.location.search) router.replace('/my-houses');
   }, [user, loading, router]);
+
+  useEffect(() => {
+    const onOpenSearch = () => {
+      setResults(null);
+      setTargetPerson('');
+      setShowSearchPanel(true);
+      setHouseMenuOpen(false);
+      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+    window.addEventListener('survey:open-search', onOpenSearch);
+    return () => window.removeEventListener('survey:open-search', onOpenSearch);
+  }, []);
+
+  useEffect(() => {
+    if (!houseMenuOpen) return undefined;
+    const onPointerDown = (event) => {
+      if (!houseMenuRef.current?.contains(event.target)) setHouseMenuOpen(false);
+    };
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setHouseMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [houseMenuOpen]);
 
   useEffect(() => {
     if (user) {
@@ -183,6 +214,7 @@ export default function SurveyPage() {
     setResults(mapped);
     setShowGuide(false);
     setShowSearchPanel(false);
+    setHouseMenuOpen(false);
   };
   // ✅ Refresh เงียบๆ — ไม่แสดง Swal loading (ใช้หลังบันทึก Type)
 const searchDataSilent = async () => {
@@ -657,11 +689,68 @@ const submitVhvChange = async () => {
   const completedCount = (results || []).filter(isMemberComplete).length;
   const remainingCount = (results || []).length - completedCount;
 
+  const isMemberConfirmedDone = (p) => {
+    if (!isMemberComplete(p)) return false;
+    const sp = surveyProgress[p.personId];
+    return !sp || sp.status === 'complete';
+  };
+  const vhvDoneCount = (results || []).filter(isMemberConfirmedDone).length;
+  const vhvPendingMembers = (results || []).filter((p) => !isMemberConfirmedDone(p));
+  const vhvCompletedMembers = (results || []).filter(isMemberConfirmedDone);
+
+  const findNextPendingId = (currentPersonId) => {
+    const fromProgress = Object.values(surveyProgress).find(
+      (r) => String(r.person_id) !== String(currentPersonId) && inProgressScope(r) && r.status !== 'complete'
+    );
+    if (fromProgress) return String(fromProgress.person_id);
+    const fromList = (results || []).find(
+      (item) => String(item.personId) !== String(currentPersonId) && !isMemberComplete(item)
+    );
+    return fromList ? String(fromList.personId) : null;
+  };
+
+  const renderPersonCardItem = (p, extraProps = {}) => {
+    const nextId = findNextPendingId(p.personId);
+    return (
+      <PersonCard
+        key={p.personId}
+        person={p}
+        pendingTransfer={pendingTransfersMap[p.personId]}
+        duplicateHosxpMatch={houseDupMap[p.personId] || null}
+        onSave={handleSave}
+        onMove={openMoveModal}
+        onRefresh={searchDataSilent}
+        user={user}
+        surveyProgress={surveyProgress[p.personId]}
+        progressError={progressError}
+        progressLoading={progressLoading}
+        focused={String(p.personId) === targetPerson}
+        onSurveyConfirmed={() => setProgressRetry((v) => v + 1)}
+        onNextPending={nextId ? () => setTargetPerson(nextId) : null}
+        {...extraProps}
+      />
+    );
+  };
+
   const renderHouseSearchBox = () => (
     <div id="survey-house-search" className="card survey-search border-0 shadow-sm mb-4 fade-in" style={{ borderRadius: 16 }}>
       <div className="card-body p-3 p-md-4">
-        <h2 className="h5 fw-bold mb-1">🏠 ค้นหาตามเลขที่บ้าน</h2>
-        <p className="text-muted small mb-3">เลือกหมู่บ้านและพิมพ์เลขที่บ้านที่ต้องการสำรวจ</p>
+        <div className="d-flex justify-content-between align-items-start gap-2">
+          <div>
+            <h2 className="h5 fw-bold mb-1">🏠 ค้นหาตามเลขที่บ้าน</h2>
+            <p className="text-muted small mb-3">เลือกหมู่บ้านและพิมพ์เลขที่บ้านที่ต้องการสำรวจ</p>
+          </div>
+          {isVhv && results !== null && (
+            <button
+              type="button"
+              onClick={() => setShowSearchPanel(false)}
+              className="btn btn-sm btn-light border rounded-pill px-3 fw-semibold"
+              style={{ minHeight: 34 }}
+            >
+              ปิด
+            </button>
+          )}
+        </div>
         <div className="row g-2 align-items-end">
           <div className="col-5">
             <label htmlFor="survey-moo" className="form-label fw-bold">หมู่ที่</label>
@@ -712,9 +801,108 @@ const submitVhvChange = async () => {
   return (
     <>
       <TopBar showAdmin />
-      <div className="container survey-page py-3 py-md-4">
+      {isVhv && results !== null && (
+        <div className="vhv-house-sticky">
+          <div
+            className="container py-2 px-3 d-flex align-items-center justify-content-between gap-2"
+            style={{ maxWidth: 1080 }}
+          >
+            <Link
+              href="/my-houses"
+              className="btn btn-sm btn-light border fw-bold d-inline-flex align-items-center gap-1 px-2"
+              style={{ minHeight: 38, borderRadius: 10, flexShrink: 0, textDecoration: 'none', color: '#1e293b' }}
+            >
+              <i className="fa-solid fa-chevron-left" aria-hidden="true" />
+              <span>กลับ</span>
+            </Link>
+
+            <div className="text-center" style={{ minWidth: 0, flex: '1 1 auto' }}>
+              <div className="fw-bold text-dark text-truncate" style={{ fontSize: '1rem' }}>
+                บ้าน {house} ม.{moo}
+              </div>
+              <div
+                className="fw-semibold text-truncate"
+                style={{
+                  fontSize: '.78rem',
+                  color:
+                    results.length === 0
+                      ? '#64748b'
+                      : vhvPendingMembers.length === 0
+                      ? '#047857'
+                      : '#b45309',
+                }}
+              >
+                {results.length === 0
+                  ? 'ไม่พบสมาชิกในบ้าน'
+                  : `สำรวจแล้ว ${vhvDoneCount}/${results.length} คน`}
+              </div>
+            </div>
+
+            <div ref={houseMenuRef} className="position-relative" style={{ flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => setHouseMenuOpen((v) => !v)}
+                aria-expanded={houseMenuOpen}
+                aria-label="ตัวเลือกเพิ่มเติมของบ้าน"
+                className="btn btn-sm btn-light border d-inline-flex align-items-center justify-content-center"
+                style={{ width: 38, height: 38, borderRadius: 10 }}
+              >
+                <i className="fa-solid fa-ellipsis-vertical" aria-hidden="true" />
+              </button>
+              {houseMenuOpen && (
+                <div
+                  role="menu"
+                  className="position-absolute end-0 mt-1 bg-white border rounded-3 shadow-lg p-1"
+                  style={{ width: 228, zIndex: 1050 }}
+                >
+                  {results.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="btn btn-sm btn-light bg-white w-100 text-start px-3 py-2 rounded-2"
+                      onClick={() => {
+                        setHouseMenuOpen(false);
+                        openVhvModal();
+                      }}
+                    >
+                      <div className="fw-semibold text-dark">✏️ เปลี่ยนชื่อ อสม.</div>
+                      <div className="text-muted text-truncate" style={{ fontSize: '.75rem' }}>
+                        ปัจจุบัน: {results[0]?.vhv || 'ไม่ระบุ'}
+                      </div>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm btn-light bg-white w-100 text-start px-3 py-2 rounded-2 fw-semibold text-dark"
+                    onClick={() => {
+                      setHouseMenuOpen(false);
+                      setShowSearchPanel((v) => !v);
+                    }}
+                  >
+                    🔍 {showSearchPanel ? 'ซ่อนช่องค้นหา' : 'ค้นหาบ้านอื่น'}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="btn btn-sm btn-light bg-white w-100 text-start px-3 py-2 rounded-2 fw-semibold text-dark"
+                    onClick={() => {
+                      setHouseMenuOpen(false);
+                      openAddModal(house, moo, results[0]?.vhv || 'ไม่ระบุ');
+                    }}
+                  >
+                    ➕ เพิ่มคนเข้าบ้านนี้
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className={`container survey-page py-3 py-md-4${isVhv ? ' is-vhv-clean' : ''}`}>
         {/* สำหรับเจ้าหน้าที่ (staff / admin): แสดงหัวข้อ ปุ่มอ่านบัตรประชาชน และลิงก์ติดตามงานครบเหมือนเดิม */}
-        {!isVhv ? (
+        {!isVhv && (
           <>
             <header className="survey-heading">
               <div>
@@ -743,27 +931,6 @@ const submitVhvChange = async () => {
               </a>
             </nav>
           </>
-        ) : (
-          /* สำหรับ อสม. สูงอายุ (โหมดมือถือใช้งานง่าย): แถบปุ่มใหญ่ด้านบนสุด ไม่รก ไม่หลงทาง */
-          <div className="d-flex gap-2 mb-3">
-            <a
-              href="/my-houses"
-              className="btn btn-outline-primary fw-bold flex-grow-1 d-flex align-items-center justify-content-center"
-              style={{ minHeight: 48, fontSize: '.96rem', borderRadius: 14, background: 'white' }}
-            >
-              ⬅️ กลับหน้ารายชื่อบ้านของฉัน
-            </a>
-            <button
-              type="button"
-              onClick={() => setShowSearchPanel(v => !v)}
-              className={`btn fw-bold d-flex align-items-center justify-content-center px-3 ${
-                showSearchPanel || results === null ? 'btn-primary text-white' : 'btn-light border text-dark'
-              }`}
-              style={{ minHeight: 48, fontSize: '.96rem', borderRadius: 14 }}
-            >
-              🔍 {showSearchPanel ? 'ปิดช่องค้นหา' : 'ค้นหาบ้านอื่น'}
-            </button>
-          </div>
         )}
 
         {/* คิวยืนยันย้ายบ้านข้ามหมู่ */}
@@ -775,7 +942,7 @@ const submitVhvChange = async () => {
           onOpenHouse={(targetMoo, targetHouse) => searchData(targetMoo, targetHouse)}
         />
 
-        {/* ส่วนค้นหา: เจ้าหน้าที่แสดงครบ / อสม. ซ่อนอัตโนมัติเมื่อเปิดบ้านแล้ว เพื่อโชว์ป้ายบ้านบนสุด */}
+        {/* ส่วนค้นหา: เจ้าหน้าที่แสดงครบ / อสม. เปิดผ่านเมนู "สำรวจครัวเรือน" หรือเปิดสลับจาก Sticky Header */}
         {!isVhv ? (
           <>
             <PersonSearch onOpenHouse={searchData} busy={searching || readingCard} />
@@ -784,24 +951,27 @@ const submitVhvChange = async () => {
         ) : (
           (showSearchPanel || results === null) && (
             <div className="mb-3 fade-in">
-              <div className="d-flex gap-2 mb-2">
+              <div
+                className="d-grid gap-1 p-1 rounded-3 mb-2"
+                style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', background: '#e2e8f0' }}
+              >
                 <button
                   type="button"
                   onClick={() => setSearchTab('house')}
-                  className={`btn fw-bold flex-grow-1 ${
-                    searchTab === 'house' ? 'btn-primary' : 'btn-outline-primary bg-white'
+                  className={`btn btn-sm fw-bold border-0 ${
+                    searchTab === 'house' ? 'bg-white text-primary shadow-sm' : 'bg-transparent text-secondary'
                   }`}
-                  style={{ minHeight: 46, borderRadius: 12, fontSize: '.96rem' }}
+                  style={{ minHeight: 42, borderRadius: 10, fontSize: '.92rem' }}
                 >
                   🏠 ค้นตามเลขที่บ้าน
                 </button>
                 <button
                   type="button"
                   onClick={() => setSearchTab('person')}
-                  className={`btn fw-bold flex-grow-1 ${
-                    searchTab === 'person' ? 'btn-primary' : 'btn-outline-primary bg-white'
+                  className={`btn btn-sm fw-bold border-0 ${
+                    searchTab === 'person' ? 'bg-white text-primary shadow-sm' : 'bg-transparent text-secondary'
                   }`}
-                  style={{ minHeight: 46, borderRadius: 12, fontSize: '.96rem' }}
+                  style={{ minHeight: 42, borderRadius: 10, fontSize: '.92rem' }}
                 >
                   👤 ค้นตามชื่อคน
                 </button>
@@ -881,15 +1051,102 @@ const submitVhvChange = async () => {
         {results !== null && (
           <div id="survey-house-results">
             {results.length === 0 ? (
-              <div className="card border-0 bg-light mt-3 text-center py-5 fade-in" style={{borderRadius:16}}>
+              <div className="card bg-white border mt-3 text-center py-5 fade-in" style={{borderRadius:16}}>
                 <i className="fa-solid fa-house-chimney-crack fa-4x text-secondary mb-3"/>
                 <h5 className="fw-bold">ไม่พบข้อมูล</h5>
                 <p className="text-muted">บ้านเลขที่ {house} หมู่ {moo}</p>
-                <button onClick={() => openAddModal(house, moo, 'ไม่ระบุ')} className="btn btn-primary mt-2 rounded-pill px-4" style={{ minHeight: 48 }}><i className="fa-solid fa-plus-circle me-1"/> เพิ่มคนเข้าบ้านใหม่หลังนี้</button>
+                <button onClick={() => openAddModal(house, moo, 'ไม่ระบุ')} className="btn btn-primary mt-2 rounded-pill px-4 align-self-center" style={{ minHeight: 46 }}><i className="fa-solid fa-plus-circle me-1"/> เพิ่มคนเข้าบ้านใหม่หลังนี้</button>
               </div>
+            ) : isVhv ? (
+              <>
+                {/* แถวพิกัด GPS แบบกะทัดรัด 1 บรรทัดสำหรับ อสม. */}
+                {results.some((p) => p.latitude !== null && p.longitude !== null) ? (
+                  <div className="card bg-white mb-3" style={{ borderRadius: 14, border: '1px solid #e2e8f0' }}>
+                    <div className="card-body py-2 px-3 d-flex align-items-center justify-content-between gap-2 flex-wrap">
+                      <div className="d-flex align-items-center gap-2 fw-semibold" style={{ fontSize: '.88rem', color: '#047857' }}>
+                        <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+                        <span>ปักพิกัด GPS บ้านนี้แล้ว</span>
+                      </div>
+                      <div className="d-flex align-items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleSaveGPS}
+                          disabled={savingGps}
+                          className="btn btn-sm btn-light border fw-semibold px-3"
+                          style={{ minHeight: 34, borderRadius: 10, fontSize: '.8rem' }}
+                        >
+                          {savingGps ? 'กำลังหาพิกัด...' : 'อัปเดตพิกัด'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearGPS}
+                          disabled={savingGps}
+                          className="btn btn-sm btn-outline-danger px-2"
+                          style={{ minHeight: 34, borderRadius: 10, fontSize: '.78rem' }}
+                          title="ล้างพิกัดเดิมบนเว็บเพื่อปักใหม่"
+                        >
+                          ล้าง
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleSaveGPS}
+                    disabled={savingGps}
+                    className="btn btn-primary w-100 fw-bold d-flex align-items-center justify-content-center shadow-sm mb-3"
+                    style={{ borderRadius: 14, minHeight: 48, fontSize: '.96rem' }}
+                  >
+                    {savingGps ? (
+                      <><span className="spinner-border spinner-border-sm me-2"/> กำลังค้นหาสัญญาณ GPS...</>
+                    ) : (
+                      <>📍 ปักหมุดพิกัดบ้านนี้ (ยืนที่ตัวบ้านแล้วกด)</>
+                    )}
+                  </button>
+                )}
+
+                {/* กลุ่มที่ 1: ยังสำรวจไม่ครบ / รอยืนยัน */}
+                <div className="fw-bold mb-2 px-1" style={{ fontSize: '.88rem', color: '#b45309' }}>
+                  ยังสำรวจไม่ครบ ({vhvPendingMembers.length} คน)
+                </div>
+                {vhvPendingMembers.length > 0 ? (
+                  vhvPendingMembers.map((p) => renderPersonCardItem(p, { cleanUi: true }))
+                ) : (
+                  <div
+                    className="card bg-white p-3 text-center fw-bold mb-3"
+                    style={{ borderRadius: 14, border: '1px solid #a7f3d0', color: '#047857', fontSize: '.94rem' }}
+                  >
+                    🎉 สำรวจครบทุกคนในบ้านนี้แล้ว
+                  </div>
+                )}
+
+                {/* กลุ่มที่ 2: สำรวจครบแล้ว (แสดงแถวกระชับ กดเปิดดู/คัดกรองปี 70 ได้ทุกเมื่อ) */}
+                {vhvCompletedMembers.length > 0 && (
+                  <>
+                    <div className="fw-bold mt-3 mb-2 px-1" style={{ fontSize: '.88rem', color: '#047857' }}>
+                      สำรวจครบแล้ว ({vhvCompletedMembers.length} คน)
+                    </div>
+                    {vhvCompletedMembers.map((p) =>
+                      renderPersonCardItem(p, { cleanUi: true, compactDone: true })
+                    )}
+                  </>
+                )}
+
+                <div className="mt-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => openAddModal(house, moo, results[0]?.vhv || 'ไม่ระบุ')}
+                    className="btn btn-outline-primary bg-white w-100 dashed-border fw-bold"
+                    style={{ minHeight: 46, fontSize: '.95rem', borderRadius: 14 }}
+                  >
+                    ➕ เพิ่มคนเข้าบ้านนี้
+                  </button>
+                </div>
+              </>
             ) : (
               <>
-                {/* 🟢 ป้ายหน้าบ้านขนาดใหญ่ ชัดเจน อ่านง่ายสำหรับ อสม. สูงอายุ */}
+                {/* ป้ายหน้าบ้านสำหรับเจ้าหน้าที่ / ผู้ดูแลระบบ */}
                 <div className="card border-0 shadow-sm mb-3" style={{ background: 'white', borderRadius: 16 }}>
                   <div className="card-body p-3">
                     <div className="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-2">
@@ -913,7 +1170,6 @@ const submitVhvChange = async () => {
                       </button>
                     </div>
 
-                    {/* แถบสรุปความคืบหน้าของสมาชิกในบ้านหลังนี้ */}
                     <div
                       className={`p-2 px-3 rounded-3 border mb-2 ${
                         remainingCount === 0
@@ -938,60 +1194,30 @@ const submitVhvChange = async () => {
                       )}
                     </div>
 
-                    {/* ส่วนบันทึกพิกัด GPS บ้าน */}
                     {results.some(p => p.latitude !== null && p.longitude !== null) ? (
                       <div className="px-3 py-2 rounded-3" style={{ background: '#ecfdf5', border: '1px solid #a7f3d0' }}>
                         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
                           <span className="fw-bold text-success" style={{ fontSize: '.95rem' }}>
                             📍 บ้านหลังนี้ปักหมุดพิกัดแผนที่แล้ว
                           </span>
-                          {!isVhv && (
-                            <div className="d-flex gap-2 flex-wrap">
-                              <button
-                                onClick={handleSaveGPS}
-                                disabled={savingGps}
-                                className="btn btn-sm btn-outline-success rounded-pill px-3 fw-semibold"
-                              >
-                                {savingGps ? 'กำลังหาพิกัด...' : 'อัปเดตพิกัด'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={handleClearGPS}
-                                disabled={savingGps}
-                                className="btn btn-sm btn-outline-danger rounded-pill"
-                              >
-                                ลบพิกัดบนเว็บเพื่อปักใหม่
-                              </button>
-                            </div>
-                          )}
+                          <div className="d-flex gap-2 flex-wrap">
+                            <button
+                              onClick={handleSaveGPS}
+                              disabled={savingGps}
+                              className="btn btn-sm btn-outline-success rounded-pill px-3 fw-semibold"
+                            >
+                              {savingGps ? 'กำลังหาพิกัด...' : 'อัปเดตพิกัด'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleClearGPS}
+                              disabled={savingGps}
+                              className="btn btn-sm btn-outline-danger rounded-pill"
+                            >
+                              ลบพิกัดบนเว็บเพื่อปักใหม่
+                            </button>
+                          </div>
                         </div>
-                        {isVhv && (
-                          <details className="mt-1 small">
-                            <summary className="text-muted" style={{ cursor: 'pointer' }}>
-                              ⚙️ ต้องการปักหมุดพิกัดบ้านนี้ใหม่ (แตะที่นี่)
-                            </summary>
-                            <div className="d-flex flex-wrap gap-2 mt-2 pt-2 border-top">
-                              <button
-                                type="button"
-                                onClick={handleSaveGPS}
-                                disabled={savingGps}
-                                className="btn btn-sm btn-outline-success rounded-pill px-3 fw-bold"
-                                style={{ minHeight: 40 }}
-                              >
-                                {savingGps ? 'กำลังหาพิกัด...' : '📍 จับพิกัดปัจจุบันใหม่'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={handleClearGPS}
-                                disabled={savingGps}
-                                className="btn btn-sm btn-outline-danger rounded-pill px-3"
-                                style={{ minHeight: 40 }}
-                              >
-                                ล้างพิกัดเดิม
-                              </button>
-                            </div>
-                          </details>
-                        )}
                       </div>
                     ) : (
                       <button
@@ -1007,8 +1233,6 @@ const submitVhvChange = async () => {
                       >
                         {savingGps ? (
                           <><span className="spinner-border spinner-border-sm me-2"/> กำลังค้นหาสัญญาณดาวเทียม GPS...</>
-                        ) : isVhv ? (
-                          <>📍 กดปักหมุดพิกัดบ้านนี้ (ยืนที่ตัวบ้านแล้วกด)</>
                         ) : (
                           <><i className="fa-solid fa-location-crosshairs fa-lg me-2"/> 📍 บันทึกพิกัดบ้าน / เข้าคิว HOSxP</>
                         )}
@@ -1016,7 +1240,6 @@ const submitVhvChange = async () => {
                     )}
                   </div>
                 </div>
-                {/* 🟢 จบส่วนหัวข้อบ้าน */}
 
                 {isStaff && houseDupList.length > 0 && (
                   <div className="alert alert-warning border-warning shadow-sm mb-3 small" style={{ borderRadius: 12 }}>
@@ -1035,35 +1258,7 @@ const submitVhvChange = async () => {
                   👨‍👩‍👧‍👦 รายชื่อสมาชิกในบ้าน ({results.length} คน)
                 </div>
 
-                {results.map(p => (
-                  <PersonCard
-                    key={p.personId}
-                    person={p}
-                    pendingTransfer={pendingTransfersMap[p.personId]}
-                    duplicateHosxpMatch={houseDupMap[p.personId] || null}
-                    onSave={handleSave}
-                    onMove={openMoveModal}
-                    onRefresh={searchDataSilent}
-                    user={user}
-                    surveyProgress={surveyProgress[p.personId]}
-                    progressError={progressError}
-                    progressLoading={progressLoading}
-                    focused={String(p.personId) === targetPerson}
-                    onSurveyConfirmed={() => setProgressRetry(v => v + 1)}
-                    onNextPending={
-                      Object.values(surveyProgress).some(
-                        r => String(r.person_id) !== String(p.personId) && inProgressScope(r) && r.status !== 'complete'
-                      )
-                        ? () => {
-                            const next = Object.values(surveyProgress).find(
-                              r => String(r.person_id) !== String(p.personId) && inProgressScope(r) && r.status !== 'complete'
-                            );
-                            if (next) setTargetPerson(String(next.person_id));
-                          }
-                        : null
-                    }
-                  />
-                ))}
+                {results.map((p) => renderPersonCardItem(p))}
 
                 <div className="mt-4 border-top pt-3 fade-in d-flex flex-column gap-2">
                   <button
@@ -1073,15 +1268,6 @@ const submitVhvChange = async () => {
                   >
                     ➕ เพิ่มคนเข้าบ้านนี้ (กรณีตกหล่น / ย้ายมาอยู่ใหม่)
                   </button>
-                  {isVhv && (
-                    <a
-                      href="/my-houses"
-                      className="btn btn-success w-100 rounded-pill fw-bold d-flex align-items-center justify-content-center shadow-sm mt-1"
-                      style={{ minHeight: 52, fontSize: '1.02rem' }}
-                    >
-                      ⬅️ สำรวจบ้านนี้เสร็จแล้ว — กลับไปเลือกบ้านหลังถัดไป
-                    </a>
-                  )}
                 </div>
               </>
             )}
