@@ -4,6 +4,12 @@ export const dynamic = 'force-dynamic';
 const tables = new Set(['population', 'vhv_data', 'app_users', 'activity_logs']);
 const rpc = new Set(['survey_progress_list','survey_confirm_person','house_gps_clear_web','house_gps_request','house_gps_refresh_request','house_gps_refresh_status','screening_registration_status','screening_register_person','dashboard_summary','hosxp_registry_status','person_identity_search','person_identity_preview','person_identity_request','person_identity_status','authen_report_list','authen_report_accept','authen_report_refresh','hosxp_fit_import_status','hosxp_fit_preview','hosxp_fit_prepare','screening_history_list','screening_overview','screening_review_list','screening_review_approve','screening_search', 'hosxp_review_list', 'hosxp_review_open_session', 'hosxp_review_approve', 'app_admin_save_user', 'app_change_password']);
 const staffReviewRpc = new Set(['hosxp_review_list', 'hosxp_review_open_session', 'hosxp_review_approve']);
+const vhvForbiddenScreeningFields = new Set([
+  'hep_screen', 'hep_date', 'hep_result',
+  'fobt_screen', 'fobt_date', 'fobt_result',
+  'hpv_screen', 'hpv_date', 'hpv_result',
+  'child_dev', 'child_date', 'child_dev_result',
+]);
 async function handle(request, { params }) {
   const parts = (await params).path || [];
   if (isReadOnly() && !dataAllowed(request.method, parts)) return readOnlyResponse();
@@ -27,6 +33,18 @@ async function handle(request, { params }) {
     let body;
     if (!['GET', 'HEAD'].includes(request.method)) {
       const payload = await readBody(request, 262144);
+      const rows = Array.isArray(payload) ? payload : payload && typeof payload === 'object' ? [payload] : [];
+      if (
+        user.role === 'vhv' &&
+        parts[0] === 'population' &&
+        ['POST', 'PATCH', 'PUT'].includes(request.method) &&
+        rows.some((row) => row && typeof row === 'object' && Object.keys(row).some((col) => vhvForbiddenScreeningFields.has(col)))
+      ) {
+        return authResponse(
+          { message: 'อสม. บันทึกได้เฉพาะการคัดกรองภาวะสุขภาพประจำปี 2570 เท่านั้น', code: 'VHV_ANNUAL_SCREENING_ONLY' },
+          403
+        );
+      }
       // Accept requests from an older cached client while keeping the
       // database contract on the canonical screening column names.
       if (request.method === 'PATCH' && parts[0] === 'population' && payload && typeof payload === 'object' && !Array.isArray(payload)) {

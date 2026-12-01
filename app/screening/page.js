@@ -82,7 +82,7 @@ export default function ScreeningPage() {
     const params = new URLSearchParams(window.location.search);
     const kpi = params.get('kpi');
     const name = (params.get('q') || '').trim();
-    if (Object.hasOwn(KPI_INFO, kpi)) {
+    if (user?.role !== 'vhv' && Object.hasOwn(KPI_INFO, kpi)) {
       setCurrentKPI(kpi);
     } else {
       setCurrentKPI('ANNUAL2570');
@@ -96,6 +96,16 @@ export default function ScreeningPage() {
       setAnnualSearched(true);
     }
   }, []);
+  useEffect(() => {
+    if (user?.role === 'vhv' && currentKPI !== 'ANNUAL2570') {
+      setCurrentKPI('ANNUAL2570');
+      setSelected(null);
+      setCandidates([]);
+      setStats(null);
+      setLoadError('');
+      setCardMessage('');
+    }
+  }, [user?.role, currentKPI]);
   const doSearch = () => { setAppliedTerm(searchTerm); setPage(1); setRetry(n=>n+1); };
   const handleAnnualSearch = () => {
     setAnnualCriteria({
@@ -171,7 +181,7 @@ export default function ScreeningPage() {
       if(token!==cardRequest.current)return;
       if(!validateCID(card.cid).valid){setCardMessage('เลขบัตรไม่ผ่านการตรวจสอบ กรุณาลองอ่านใหม่');return;}
       setSelected(null);setSaveMessage('');setSaveOk(false);
-      if (currentKPI === 'ANNUAL2570') {
+      if (user?.role === 'vhv' || currentKPI === 'ANNUAL2570') {
         setAnnualQuery(card.cid);
         setAnnualCriteria({
           q: card.cid,
@@ -190,6 +200,7 @@ export default function ScreeningPage() {
     finally{cardBusy.current=false;setReadingCard(false);}
   };
   const selectKPI = type => {
+    if (user?.role === 'vhv' && type !== 'ANNUAL2570') return;
     if(!canLeave())return;
     cardRequest.current++; setCardMessage('');
     requestId.current += 1;
@@ -202,7 +213,7 @@ export default function ScreeningPage() {
     const request=++requestId.current;
     const controller=new AbortController();
     setCandidates([]); setStats(null); setLoadError(''); setLoadingCandidates(false);
-    if (!user || !currentKPI || currentKPI === 'ANNUAL2570' || searching || !search.ready) return;
+    if (!user || user.role === 'vhv' || !currentKPI || currentKPI === 'ANNUAL2570' || searching || !search.ready) return;
     setLoadingCandidates(true);
     (async()=>{
       try {
@@ -227,6 +238,7 @@ export default function ScreeningPage() {
   },[user,currentKPI,appliedTerm,searchMode,page,retry,searching,search.ready]);
 
   const handleSave = async () => {
+    if (user?.role === 'vhv') return;
     if(saveLock.current) return; saveLock.current=true;
     setSaving(true); setSaveMessage('');setSaveOk(false);
     try {
@@ -239,6 +251,7 @@ export default function ScreeningPage() {
     finally { saveLock.current=false; setSaving(false); }
   };
   if (loading || !user) return <div className="text-center py-5"><span className="spinner-border text-primary"/></div>;
+  const isVhv = user.role === 'vhv';
 
   return (
     <>
@@ -246,9 +259,11 @@ export default function ScreeningPage() {
       {registerOpen && ['staff','admin'].includes(user.role) && <RegisterScreeningPerson onClose={()=>setRegisterOpen(false)} onRegistered={cid=>{setRegisterOpen(false);setSearchMode('cid');setSearchTerm(cid);setAppliedTerm(cid);setPage(1);setRetry(n=>n+1);setCardMessage('เพิ่มทะเบียนเว็บแล้ว รอตรวจทะเบียน HOSxP ยังไม่มีการสร้าง HN/visit');}} />}
       <TopBar />
       <div className="container survey-page screening-mobile py-3" style={{maxWidth:900}}>
-        <h5 className="text-center mb-3 fw-bold" style={{color:'var(--primary)'}}><i className="fa-solid fa-clipboard-check"/> บันทึกผลการคัดกรอง</h5>
+        <h5 className="text-center mb-3 fw-bold" style={{color:'var(--primary)'}}>
+          <i className="fa-solid fa-clipboard-check"/> {isVhv ? 'คัดกรองภาวะสุขภาพประจำปี 2570' : 'บันทึกผลการคัดกรอง'}
+        </h5>
 
-        {user.role !== 'vhv' && (
+        {!isVhv && (
           <div className="d-flex gap-2 mb-3">
             <a href="/" className="btn btn-outline-primary btn-sm flex-fill rounded-pill"><i className="fa-solid fa-magnifying-glass"/> สำรวจ</a>
             <a href="/dashboard" className="btn btn-outline-primary btn-sm flex-fill rounded-pill"><i className="fa-solid fa-chart-line"/> Dashboard</a>
@@ -256,33 +271,35 @@ export default function ScreeningPage() {
           </div>
         )}
 
-        {/* Main Mode & KPI Buttons */}
-        <div className="card border-0 shadow-sm mb-3 p-3" style={{borderRadius:14}}>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => selectKPI('ANNUAL2570')}
-            className={`btn w-100 fw-bold mb-2 ${
-              currentKPI === 'ANNUAL2570'
-                ? 'btn-primary text-white shadow-sm'
-                : 'btn-outline-primary'
-            }`}
-            style={{ minHeight: 50, borderRadius: 12, fontSize: '.98rem' }}
-          >
-            🩺 คัดกรองภาวะสุขภาพประจำปี 2570 (แบบฟอร์มรวม 22 หมวด + รหัส PP Special)
-          </button>
-          <div className="row g-2">
-            {Object.entries(KPI_INFO).map(([key, info]) => (
-              <div className="col-6 col-md-3" key={key}>
-                <button disabled={saving} onClick={() => selectKPI(key)} className={`btn btn-sm w-100 kpi-btn ${currentKPI === key ? `btn-${key==='HEP'?'info':key==='FOBT'?'warning':key==='HPV'?'danger':'success'} active` : `btn-outline-${key==='HEP'?'info':key==='FOBT'?'warning':key==='HPV'?'danger':'success'}`}`}>
-                  <i className={`fa-solid ${info.icon} fa-lg mb-1 d-block`}/><small className="fw-bold">{info.name}</small>
-                </button>
-              </div>
-            ))}
+        {/* Main Mode & KPI Buttons (สำหรับเจ้าหน้าที่ — อสม. ทำเฉพาะคัดกรองปี 2570) */}
+        {!isVhv && (
+          <div className="card border-0 shadow-sm mb-3 p-3" style={{borderRadius:14}}>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => selectKPI('ANNUAL2570')}
+              className={`btn w-100 fw-bold mb-2 ${
+                currentKPI === 'ANNUAL2570'
+                  ? 'btn-primary text-white shadow-sm'
+                  : 'btn-outline-primary'
+              }`}
+              style={{ minHeight: 50, borderRadius: 12, fontSize: '.98rem' }}
+            >
+              🩺 คัดกรองภาวะสุขภาพประจำปี 2570 (แบบฟอร์มรวม 22 หมวด + รหัส PP Special)
+            </button>
+            <div className="row g-2">
+              {Object.entries(KPI_INFO).map(([key, info]) => (
+                <div className="col-6 col-md-3" key={key}>
+                  <button disabled={saving} onClick={() => selectKPI(key)} className={`btn btn-sm w-100 kpi-btn ${currentKPI === key ? `btn-${key==='HEP'?'info':key==='FOBT'?'warning':key==='HPV'?'danger':'success'} active` : `btn-outline-${key==='HEP'?'info':key==='FOBT'?'warning':key==='HPV'?'danger':'success'}`}`}>
+                    <i className={`fa-solid ${info.icon} fa-lg mb-1 d-block`}/><small className="fw-bold">{info.name}</small>
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
-        {currentKPI === 'ANNUAL2570' && (
+        {(isVhv || currentKPI === 'ANNUAL2570') && (
           <div className="fade-in">
             {annualSearched && annualData?.stats && (
               <div className="row text-center g-2 mb-3">
@@ -312,18 +329,20 @@ export default function ScreeningPage() {
                 </small>
               </div>
               <div className="card-body p-3 p-md-4">
-                <div className="mb-3">
-                  <button
-                    type="button"
-                    className="btn btn-outline-primary w-100"
-                    onClick={handleReadCard}
-                    disabled={readingCard || saving}
-                  >
-                    <i className="fa-solid fa-id-card me-2" aria-hidden="true" />
-                    {readingCard ? 'กำลังอ่านบัตร…' : 'อ่านบัตรประชาชนเพื่อค้นหา (คัดกรองปี 2570)'}
-                  </button>
-                  {cardMessage && <p className="small mt-2 mb-0 text-primary">{cardMessage}</p>}
-                </div>
+                {!isVhv && (
+                  <div className="mb-3">
+                    <button
+                      type="button"
+                      className="btn btn-outline-primary w-100"
+                      onClick={handleReadCard}
+                      disabled={readingCard || saving}
+                    >
+                      <i className="fa-solid fa-id-card me-2" aria-hidden="true" />
+                      {readingCard ? 'กำลังอ่านบัตร…' : 'อ่านบัตรประชาชนเพื่อค้นหา (คัดกรองปี 2570)'}
+                    </button>
+                    {cardMessage && <p className="small mt-2 mb-0 text-primary">{cardMessage}</p>}
+                  </div>
+                )}
 
                 <form
                   onSubmit={(e) => {
@@ -526,9 +545,9 @@ export default function ScreeningPage() {
           </div>
         )}
 
-        {currentKPI && currentKPI !== 'ANNUAL2570' && <ScreeningOverview key={currentKPI} kpi={currentKPI} refresh={retry}/>}
+        {!isVhv && currentKPI && currentKPI !== 'ANNUAL2570' && <ScreeningOverview key={currentKPI} kpi={currentKPI} refresh={retry}/>}
         {/* Search & Results */}
-        {currentKPI && currentKPI !== 'ANNUAL2570' && (
+        {!isVhv && currentKPI && currentKPI !== 'ANNUAL2570' && (
           <div className="card shadow-sm border-0 fade-in" style={{borderRadius:14}}>
             <div className="card-header text-white py-3" style={{background:'var(--primary)'}}>
               <h6 className="mb-0 fw-bold"><i className={`fa-solid ${KPI_INFO[currentKPI].icon} me-2`}/>{KPI_INFO[currentKPI].name} <small className="d-block opacity-75" style={{fontSize:'.75rem'}}>{KPI_INFO[currentKPI].desc}</small></h6>

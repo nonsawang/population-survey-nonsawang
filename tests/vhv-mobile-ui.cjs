@@ -82,10 +82,17 @@ for (const file of jsxFiles) {
   assert.ok(card.includes('flexShrink: 0'));
 }
 
-// 6. Screening, Map, and CSS compatibility with fixed VHV bottom bar
+// 6. Screening, Map, and CSS compatibility with fixed VHV bottom bar + VHV Annual 2570-only restriction
 {
   const screening = read('app/screening/page.js');
-  assert.ok(screening.includes("user.role !== 'vhv'"));
+  assert.ok(screening.includes("user.role !== 'vhv'") || screening.includes("const isVhv = user.role === 'vhv'"));
+  assert.ok(screening.includes("user?.role === 'vhv' && currentKPI !== 'ANNUAL2570'"));
+  assert.ok(screening.includes("if (user?.role === 'vhv' && type !== 'ANNUAL2570') return;"));
+  assert.ok(screening.includes("if (user?.role === 'vhv') return;"));
+  assert.ok(screening.includes('{!isVhv && currentKPI && currentKPI !== \'ANNUAL2570\' &&'));
+
+  const dataRoute = read('app/api/data/[...path]/route.js');
+  assert.ok(dataRoute.includes('VHV_ANNUAL_SCREENING_ONLY'));
 
   const mapComp = read('app/map/MapComponent.js');
   assert.ok(mapComp.includes('gis-map-shell'));
