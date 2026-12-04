@@ -76,6 +76,10 @@ export default function SurveyPage() {
   const [cardNotice, setCardNotice] = useState('');
   const [showAddModal, setShowAddModal] = useState(false);
   const [addForm, setAddForm] = useState({ cid:'', title:'นาย', fname:'', lname:'', birth_day:'', birth_month:'', birth_year:'', relation:'ผู้อาศัย', type:'3', chronic:'ปกติ (ไม่มีโรค)', chronicOther:'', vhv:'' });
+  const [nameMatches, setNameMatches] = useState([]);
+  const [checkingName, setCheckingName] = useState(false);
+  const [similarHouses, setSimilarHouses] = useState([]);
+  const [checkingSimilarHouses, setCheckingSimilarHouses] = useState(false);
 
   // 🟢 เพิ่ม State สำหรับสถานะปุ่มดึงพิกัด GPS
   const [savingGps, setSavingGps] = useState(false);
@@ -516,9 +520,95 @@ const submitVhvChange = async () => {
   };
 
   // ✅ เพิ่มผู้อาศัยใหม่
+  useEffect(() => {
+    if (!user || !moo || !house.trim() || results === null || results.length > 0) {
+      setSimilarHouses([]);
+      setCheckingSimilarHouses(false);
+      return undefined;
+    }
+    let active = true;
+    setCheckingSimilarHouses(true);
+    fetch('/api/new-people', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'check_similar_houses', moo, house: house.trim() }),
+    })
+      .then((r) => r.json().catch(() => null))
+      .then((data) => {
+        if (active && data?.ok) setSimilarHouses(data.matches || []);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setCheckingSimilarHouses(false);
+      });
+    return () => { active = false; };
+  }, [user, results, moo, house]);
+
+  useEffect(() => {
+    if (!showAddModal || addForm.existingPersonId) {
+      setNameMatches([]);
+      setCheckingName(false);
+      return undefined;
+    }
+    const fn = (addForm.fname || '').trim();
+    const ln = (addForm.lname || '').trim();
+    if (fn.length < 2) {
+      setNameMatches([]);
+      setCheckingName(false);
+      return undefined;
+    }
+    let active = true;
+    const timer = setTimeout(async () => {
+      setCheckingName(true);
+      try {
+        const res = await fetch('/api/new-people', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'check_name',
+            fname: fn,
+            lname: ln,
+            currentMoo: moo,
+            currentHouse: house.trim(),
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (active && res.ok && data?.ok) setNameMatches(data.matches || []);
+      } catch {
+        if (active) setNameMatches([]);
+      } finally {
+        if (active) setCheckingName(false);
+      }
+    }, 350);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [showAddModal, addForm.existingPersonId, addForm.fname, addForm.lname, moo, house]);
+
   const openAddModal = (h, m, vhvName) => {
+    setNameMatches([]);
     setAddForm({ cid:'', title:'นาย', fname:'', lname:'', birth_day:'', birth_month:'', birth_year:'', relation:'ผู้อาศัย', type:'3', chronic:'ปกติ (ไม่มีโรค)', chronicOther:'', vhv: vhvName || '' });
     setShowAddModal(true);
+  };
+  const selectExistingNameMatch = (match) => {
+    const bd = match.birth_date ? new Date(match.birth_date) : null;
+    setAddForm((prev) => ({
+      ...prev,
+      existingPersonId: match.person_id,
+      cid: match.cid || prev.cid || '',
+      title: match.title || prev.title,
+      fname: match.fname || prev.fname,
+      lname: match.lname || prev.lname,
+      birth_day: bd ? String(bd.getDate()).padStart(2, '0') : prev.birth_day,
+      birth_month: bd ? String(bd.getMonth() + 1).padStart(2, '0') : prev.birth_month,
+      birth_year: bd ? String(bd.getFullYear() + 543) : prev.birth_year,
+      chronic: match.chronic || prev.chronic,
+    }));
+    setNameMatches([]);
+    Toast('success', 'เลือกรายชื่อเดิมแล้ว — กดบันทึกเพื่อย้ายเข้าบ้านนี้แทนการสร้างซ้ำ');
   };
   const submitNewPerson = async () => {
     const f = addForm;
@@ -1051,11 +1141,54 @@ const submitVhvChange = async () => {
         {results !== null && (
           <div id="survey-house-results">
             {results.length === 0 ? (
-              <div className="card bg-white border mt-3 text-center py-5 fade-in" style={{borderRadius:16}}>
-                <i className="fa-solid fa-house-chimney-crack fa-4x text-secondary mb-3"/>
-                <h5 className="fw-bold">ไม่พบข้อมูล</h5>
-                <p className="text-muted">บ้านเลขที่ {house} หมู่ {moo}</p>
-                <button onClick={() => openAddModal(house, moo, 'ไม่ระบุ')} className="btn btn-primary mt-2 rounded-pill px-4 align-self-center" style={{ minHeight: 46 }}><i className="fa-solid fa-plus-circle me-1"/> เพิ่มคนเข้าบ้านใหม่หลังนี้</button>
+              <div className="card bg-white border mt-3 text-center py-4 px-3 fade-in" style={{borderRadius:16}}>
+                <i className="fa-solid fa-house-chimney-crack fa-3x text-secondary mb-2"/>
+                <h5 className="fw-bold">ไม่พบบ้านเลขที่ {house} หมู่ {moo} ในระบบ</h5>
+                <p className="text-muted small mb-3">หากเป็นบ้านเลขที่ใหม่ กดปุ่มด้านล่างเพื่อเพิ่มคนเข้าบ้านนี้</p>
+
+                {checkingSimilarHouses && (
+                  <div className="small text-muted mb-3">
+                    <span className="spinner-border spinner-border-sm me-1" /> กำลังตรวจสอบบ้านเลขที่ใกล้เคียงในหมู่ {moo}...
+                  </div>
+                )}
+
+                {similarHouses.length > 0 && (
+                  <div className="alert alert-warning text-start mx-auto w-100 mb-3" style={{ maxWidth: 560, borderRadius: 12 }}>
+                    <div className="fw-bold mb-2">
+                      ⚠️ พบบ้านเลขที่ใกล้เคียงในหมู่ {moo} — ตรวจสอบก่อนสร้างบ้านใหม่
+                    </div>
+                    <div className="d-flex flex-column gap-2">
+                      {similarHouses.map((h) => (
+                        <div
+                          key={h.house}
+                          className="bg-white border rounded-3 p-2 px-3 d-flex align-items-center justify-content-between gap-2"
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div className="fw-bold text-dark">
+                              🏡 บ้านเลขที่ <span className="text-primary">{h.house}</span>{' '}
+                              <span className="badge bg-light text-dark border">{h.memberCount} คน</span>
+                            </div>
+                            <div className="small text-muted text-truncate">
+                              {h.matchReason} {h.headName ? `• เจ้าบ้าน/สมาชิก: ${h.headName}` : ''}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary fw-bold flex-shrink-0"
+                            style={{ minHeight: 36, borderRadius: 10, whiteSpace: 'nowrap' }}
+                            onClick={() => searchData(moo, h.house)}
+                          >
+                            เปิดบ้านนี้แทน
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <button onClick={() => openAddModal(house, moo, 'ไม่ระบุ')} className="btn btn-primary mt-1 rounded-pill px-4 align-self-center" style={{ minHeight: 46 }}>
+                  <i className="fa-solid fa-plus-circle me-1"/> {similarHouses.length > 0 ? `ยืนยันสร้างบ้านใหม่เลขที่ ${house}` : 'เพิ่มคนเข้าบ้านใหม่หลังนี้'}
+                </button>
               </div>
             ) : isVhv ? (
               <>
@@ -1518,6 +1651,62 @@ const submitVhvChange = async () => {
                 <div className="mb-3"><label className="small fw-bold text-muted">นามสกุล <span className="text-danger">*</span></label>
                   <input type="text" className="form-control" placeholder="นามสกุล" value={addForm.lname} onChange={e=>setAddForm({...addForm,lname:e.target.value})} />
                 </div>
+
+                {addForm.existingPersonId ? (
+                  <div className="alert alert-success py-2 px-3 small d-flex justify-content-between align-items-center gap-2 mb-3" style={{ borderRadius: 10 }}>
+                    <span>
+                      ✅ กำลังย้ายรายชื่อเดิม (<strong>#{addForm.existingPersonId}</strong>) เข้าบ้านนี้แทนการสร้างชื่อซ้ำ
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-secondary py-0 px-2"
+                      onClick={() => setAddForm((prev) => ({ ...prev, existingPersonId: null }))}
+                    >
+                      ยกเลิกเลือก
+                    </button>
+                  </div>
+                ) : checkingName ? (
+                  <div className="small text-muted mb-3">
+                    <span className="spinner-border spinner-border-sm me-1" /> กำลังตรวจสอบชื่อ–นามสกุลซ้ำในระบบ...
+                  </div>
+                ) : nameMatches.length > 0 && (
+                  <div className="alert alert-warning p-2 px-3 small mb-3" style={{ borderRadius: 12 }}>
+                    <div className="fw-bold mb-2">
+                      ⚠️ พบรายชื่อคล้ายกันในระบบ ({nameMatches.length} รายการ) — ตรวจก่อนสร้างชื่อใหม่
+                    </div>
+                    <div className="d-flex flex-column gap-2">
+                      {nameMatches.map((m) => (
+                        <div key={m.person_id} className="bg-white border rounded-3 p-2 d-flex align-items-center justify-content-between gap-2">
+                          <div style={{ minWidth: 0 }}>
+                            <div className="fw-bold text-dark text-truncate">
+                              {m.fullname}{' '}
+                              <span className={`badge ${m.isTemp ? 'bg-warning-subtle text-warning-emphasis border' : 'bg-info-subtle text-info-emphasis border'}`} style={{ fontSize: '.7rem' }}>
+                                {m.isTemp ? 'เพิ่มใหม่ P-...' : 'รหัส HOSxP'}
+                              </span>
+                            </div>
+                            <div className="text-muted" style={{ fontSize: '.76rem' }}>
+                              อยู่ที่: บ้านเลขที่ {m.house} หมู่ {m.moo}
+                            </div>
+                          </div>
+                          {m.inScope ? (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary fw-bold flex-shrink-0"
+                              style={{ borderRadius: 8, whiteSpace: 'nowrap' }}
+                              onClick={() => selectExistingNameMatch(m)}
+                            >
+                              ใช้คนนี้ย้ายเข้าบ้านแทน
+                            </button>
+                          ) : (
+                            <span className="badge bg-light text-secondary border text-wrap" style={{ fontSize: '.7rem' }}>
+                              ต่างหมู่ (แจ้งย้ายข้ามหมู่/เจ้าหน้าที่)
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Birth Date (พ.ศ.) */}
                 <div className="mb-3"><label className="small fw-bold text-muted">วันเกิด (พ.ศ.)</label>

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { calculateAge } from '@/lib/utils';
 import MergeNewPersonModal from './survey/MergeNewPersonModal';
+import ModalShell from './survey/ModalShell';
 
 const CATEGORIES = [
   {
@@ -84,6 +85,28 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
   const [editError, setEditError] = useState('');
   const [notice, setNotice] = useState('');
   const [mergingRow, setMergingRow] = useState(null);
+
+  // Batch merge state (for matched_in_hosxp tab)
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchError, setBatchError] = useState('');
+
+  // Merge wrong house state (for new_houses tab)
+  const [mergeHouseTarget, setMergeHouseTarget] = useState(null);
+  const [mergeToHouse, setMergeToHouse] = useState('');
+  const [mergeHouseReason, setMergeHouseReason] = useState('');
+  const [mergeHouseSuggestions, setMergeHouseSuggestions] = useState([]);
+  const [mergeHousePreview, setMergeHousePreview] = useState(null);
+  const [mergeHousePreviewLoading, setMergeHousePreviewLoading] = useState(false);
+  const [mergeHouseBusy, setMergeHouseBusy] = useState(false);
+  const [mergeHouseError, setMergeHouseError] = useState('');
+
+  // Delete wrong P-... person state
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+
   const isStaff = user && ['admin', 'staff'].includes(user.role);
 
   const load = useCallback(async () => {
@@ -154,6 +177,198 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
     category === 'new_houses' ? filteredHouses.length : filteredRows.length;
   const pages = Math.max(1, Math.ceil(activeItemsLength / PAGE_SIZE));
   const currentPage = Math.min(page, pages);
+
+  const batchMergeCandidates = useMemo(
+    () =>
+      filteredRows
+        .filter(
+          (r) =>
+            r.category === 'matched_in_hosxp' &&
+            r.hosxp_person_id &&
+            !String(r.hosxp_person_id).startsWith('P-')
+        )
+        .slice(0, 50),
+    [filteredRows]
+  );
+
+  useEffect(() => {
+    if (!mergeHouseTarget) {
+      setMergeHouseSuggestions([]);
+      setMergeHousePreview(null);
+      return undefined;
+    }
+    let active = true;
+    fetch('/api/new-people', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'check_similar_houses',
+        moo: mergeHouseTarget.moo,
+        house: mergeHouseTarget.house,
+      }),
+    })
+      .then((r) => r.json().catch(() => null))
+      .then((j) => {
+        if (active && j?.ok) setMergeHouseSuggestions(j.matches || []);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [mergeHouseTarget]);
+
+  useEffect(() => {
+    if (!mergeHouseTarget || !mergeToHouse.trim() || mergeToHouse.trim() === mergeHouseTarget.house) {
+      setMergeHousePreview(null);
+      setMergeHousePreviewLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setMergeHousePreviewLoading(true);
+    setMergeHouseError('');
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch('/api/new-people', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'merge_house_preview',
+            moo: mergeHouseTarget.moo,
+            fromHouse: mergeHouseTarget.house,
+            toHouse: mergeToHouse.trim(),
+          }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (active && res.ok && j?.ok) setMergeHousePreview(j);
+        else if (active) setMergeHouseError(j?.error || 'ตรวจสอบบ้านปลายทางไม่สำเร็จ');
+      } catch {
+        if (active) setMergeHouseError('เชื่อมต่อไม่สำเร็จ');
+      } finally {
+        if (active) setMergeHousePreviewLoading(false);
+      }
+    }, 300);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [mergeHouseTarget, mergeToHouse]);
+
+  const executeBatchMerge = async () => {
+    if (batchBusy || !batchMergeCandidates.length) return;
+    setBatchBusy(true);
+    setBatchError('');
+    setNotice('');
+    try {
+      const pairs = batchMergeCandidates.map((r) => ({
+        dupPersonId: r.person_id,
+        targetPersonId: r.hosxp_person_id,
+        moveTargetToDupHouse: false,
+      }));
+      const res = await fetch('/api/new-people', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'batch_merge',
+          pairs,
+          reason: 'รวมอัตโนมัติรายการที่จับคู่ HOSxP แล้ว',
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j?.ok) throw new Error(j?.error || 'รวมรายการไม่สำเร็จ');
+      setBatchModalOpen(false);
+      setNotice(
+        `✅ รวมและลบรายชื่อที่จับคู่ HOSxP สำเร็จ ${j.mergedCount} คน${
+          j.failedCount > 0 ? ` (ไม่สำเร็จ ${j.failedCount} คน)` : ''
+        }`
+      );
+      await load();
+    } catch (e) {
+      setBatchError(e.message || 'ดำเนินการไม่สำเร็จ');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const openMergeHouseModal = (houseRow) => {
+    setMergeHouseTarget(houseRow);
+    setMergeToHouse('');
+    setMergeHouseReason('');
+    setMergeHousePreview(null);
+    setMergeHouseError('');
+  };
+
+  const executeMergeHouse = async () => {
+    if (mergeHouseBusy || !mergeHouseTarget || !mergeToHouse.trim()) return;
+    setMergeHouseBusy(true);
+    setMergeHouseError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/new-people', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'merge_house',
+          moo: mergeHouseTarget.moo,
+          fromHouse: mergeHouseTarget.house,
+          toHouse: mergeToHouse.trim(),
+          reason: mergeHouseReason.trim(),
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j?.ok) throw new Error(j?.error || 'รวมบ้านไม่สำเร็จ');
+      const fromH = mergeHouseTarget.house;
+      const toH = mergeToHouse.trim();
+      const mooNo = mergeHouseTarget.moo;
+      setMergeHouseTarget(null);
+      setNotice(`✅ รวมบ้านเลขที่ ${fromH} เข้าสู่บ้าน ${toH} (หมู่ ${mooNo}) จำนวน ${j.movedCount} รายการเรียบร้อยแล้ว`);
+      await load();
+    } catch (e) {
+      setMergeHouseError(e.message || 'รวมบ้านไม่สำเร็จ');
+    } finally {
+      setMergeHouseBusy(false);
+    }
+  };
+
+  const openDeleteNewPerson = (row) => {
+    setDeleteTarget(row);
+    setDeleteReason('');
+    setDeleteError('');
+  };
+
+  const executeDeleteNewPerson = async () => {
+    if (deleteBusy || !deleteTarget) return;
+    if (deleteReason.trim().length < 3) {
+      setDeleteError('กรุณาระบุเหตุผลการลบอย่างน้อย 3 ตัวอักษร');
+      return;
+    }
+    setDeleteBusy(true);
+    setDeleteError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/new-people', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'delete_new_person',
+          personId: deleteTarget.person_id,
+          reason: deleteReason.trim(),
+        }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j?.ok) throw new Error(j?.error || 'ลบรายการไม่สำเร็จ');
+      const deletedName = deleteTarget.fullname || deleteTarget.person_id;
+      setDeleteTarget(null);
+      setNotice(`🗑️ ลบรายการคีย์ผิด "${deletedName}" (${j.deletedPersonId}) เรียบร้อยแล้ว`);
+      await load();
+    } catch (e) {
+      setDeleteError(e.message || 'ลบรายการไม่สำเร็จ');
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
 
   const startEdit = (row) => {
     setEditingId(row.person_id);
@@ -683,15 +898,26 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
                             )}
                           </td>
                           <td className="text-end">
-                            {onOpenHouse && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-primary fw-semibold"
-                                onClick={() => onOpenHouse(h.moo, h.house)}
-                              >
-                                🏠 เปิดดูบ้านนี้
-                              </button>
-                            )}
+                            <div className="d-flex justify-content-end gap-1 flex-wrap">
+                              {onOpenHouse && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary fw-semibold"
+                                  onClick={() => onOpenHouse(h.moo, h.house)}
+                                >
+                                  🏠 เปิดดูบ้านนี้
+                                </button>
+                              )}
+                              {isStaff && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-warning text-dark fw-semibold"
+                                  onClick={() => openMergeHouseModal(h)}
+                                >
+                                  🔗 รวมเข้าบ้านจริง
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -706,7 +932,26 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
           </div>
         ) : (
           /* ตารางแสดงรายคน (P-...) */
-          <div className="table-responsive">
+          <>
+            {category === 'matched_in_hosxp' && isStaff && batchMergeCandidates.length > 0 && (
+              <div className="alert alert-success d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 px-3 mb-3">
+                <div className="small">
+                  <strong>⚡ พบรายการที่จับคู่กับรหัส HOSxP ได้แล้ว {batchMergeCandidates.length} คน</strong>
+                  <div className="text-muted">สามารถโอนข้อมูลสำรวจเข้าสู่รหัส HOSxP ตัวจริงและลบชื่อซ้ำ (P-...) ออกพร้อมกันได้ในครั้งเดียว</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-success fw-bold rounded-pill px-3"
+                  onClick={() => {
+                    setBatchError('');
+                    setBatchModalOpen(true);
+                  }}
+                >
+                  ⚡ รวมอัตโนมัติทั้งหมดที่จับคู่ HOSxP แล้ว ({batchMergeCandidates.length} คน)
+                </button>
+              </div>
+            )}
+            <div className="table-responsive">
             <table className="table table-hover align-middle">
               <thead className="table-light">
                 <tr>
@@ -869,14 +1114,24 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
                               </button>
                             )}
                             {isStaff && (
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-outline-danger fw-semibold"
-                                title="รวมและลบคนเพิ่มใหม่ (P-...) ที่ซ้ำกับรหัส HOSxP"
-                                onClick={() => setMergingRow(row)}
-                              >
-                                🔗 รวม/ลบซ้ำ
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-danger fw-semibold"
+                                  title="รวมและลบคนเพิ่มใหม่ (P-...) ที่ซ้ำกับรหัส HOSxP"
+                                  onClick={() => setMergingRow(row)}
+                                >
+                                  🔗 รวม/ลบซ้ำ
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-secondary fw-semibold"
+                                  title="ลบรายการคีย์ผิด (เฉพาะ P-...)"
+                                  onClick={() => openDeleteNewPerson(row)}
+                                >
+                                  🗑️ ลบคีย์ผิด
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>
@@ -885,7 +1140,8 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
                   })}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         )}
 
         {pages > 1 && (
@@ -930,6 +1186,203 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
             load();
           }}
         />
+      )}
+
+      {batchModalOpen && isStaff && (
+        <ModalShell
+          title={`รวมอัตโนมัติรายการที่จับคู่ HOSxP แล้ว (${batchMergeCandidates.length} คน)`}
+          icon="fa-bolt"
+          scrollable
+          zIndex={1060}
+          onClose={() => !batchBusy && setBatchModalOpen(false)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-outline-secondary rounded-pill px-3"
+                disabled={batchBusy}
+                onClick={() => setBatchModalOpen(false)}
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                className="btn btn-success fw-bold rounded-pill px-4"
+                disabled={batchBusy || !batchMergeCandidates.length}
+                onClick={executeBatchMerge}
+              >
+                {batchBusy ? 'กำลังรวมข้อมูล...' : `⚡ ยืนยันรวมทั้งหมด (${batchMergeCandidates.length} คน)`}
+              </button>
+            </>
+          }
+        >
+          <p className="small text-muted mb-2">
+            ระบบจะโอนข้อมูลสำรวจที่ยังว่าง (สถานะในบ้าน, โรคประจำตัว, Type, คัดกรองปี 2570) จากรายการ <code>P-...</code> เข้าสู่รหัส HOSxP ตัวจริง แล้วลบรายการซ้ำ <code>P-...</code> ออก
+          </p>
+          {batchError && <div className="alert alert-danger py-2 small">{batchError}</div>}
+          <div className="list-group small">
+            {batchMergeCandidates.map((r) => (
+              <div key={r.person_id} className="list-group-item d-flex justify-content-between align-items-center gap-2">
+                <div>
+                  <strong>{r.fullname}</strong>{' '}
+                  <span className="text-muted">(บ้าน {r.house} ม.{r.moo})</span>
+                </div>
+                <span className="text-nowrap">
+                  <code>{r.person_id}</code> → <strong className="text-success">#{r.hosxp_person_id}</strong>
+                </span>
+              </div>
+            ))}
+          </div>
+        </ModalShell>
+      )}
+
+      {mergeHouseTarget && isStaff && (
+        <ModalShell
+          title={`รวมบ้านเลขที่ ${mergeHouseTarget.house} (หมู่ ${mergeHouseTarget.moo}) เข้าบ้านจริง`}
+          icon="fa-house-chimney-medical"
+          variant="warning"
+          zIndex={1060}
+          onClose={() => !mergeHouseBusy && setMergeHouseTarget(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-outline-secondary rounded-pill px-3"
+                disabled={mergeHouseBusy}
+                onClick={() => setMergeHouseTarget(null)}
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                className="btn btn-warning fw-bold rounded-pill px-4"
+                disabled={mergeHouseBusy || mergeHousePreviewLoading || !mergeHousePreview?.toExists}
+                onClick={executeMergeHouse}
+              >
+                {mergeHouseBusy ? 'กำลังรวมบ้าน...' : '🔗 ยืนยันรวมบ้าน'}
+              </button>
+            </>
+          }
+        >
+          <p className="small text-muted mb-2">
+            ย้ายสมาชิกทั้งหมดในบ้าน <strong>{mergeHouseTarget.house}</strong> ม.{mergeHouseTarget.moo} ({mergeHouseTarget.members.length} คน) ไปรวมไว้กับบ้านจริงที่มีอยู่ในหมู่เดียวกัน
+          </p>
+
+          {mergeHouseSuggestions.length > 0 && (
+            <div className="mb-3">
+              <div className="small fw-bold mb-1">บ้านใกล้เคียงในหมู่ {mergeHouseTarget.moo} (แตะเพื่อเลือก):</div>
+              <div className="d-flex flex-wrap gap-1">
+                {mergeHouseSuggestions.map((s) => (
+                  <button
+                    key={s.house}
+                    type="button"
+                    className={`btn btn-sm ${mergeToHouse.trim() === s.house ? 'btn-primary' : 'btn-outline-primary'}`}
+                    onClick={() => setMergeToHouse(s.house)}
+                  >
+                    บ้าน {s.house} ({s.memberCount} คน)
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="mb-2">
+            <label className="form-label small fw-bold mb-1">บ้านเลขที่ปลายทาง (ในหมู่ {mergeHouseTarget.moo}) *</label>
+            <input
+              type="text"
+              className="form-control"
+              placeholder="พิมพ์เลขที่บ้านจริง เช่น 24/1"
+              value={mergeToHouse}
+              onChange={(e) => setMergeToHouse(e.target.value)}
+            />
+          </div>
+
+          {mergeHousePreviewLoading ? (
+            <div className="small text-muted mb-2">
+              <span className="spinner-border spinner-border-sm me-1" /> กำลังตรวจสอบบ้านปลายทาง...
+            </div>
+          ) : mergeHousePreview ? (
+            mergeHousePreview.toExists ? (
+              <div className="alert alert-light border small py-2 px-3 mb-2">
+                <div className="fw-bold text-success">
+                  ✓ พบบ้าน {mergeHousePreview.toHouse} ม.{mergeHousePreview.moo} (สมาชิกเดิม {mergeHousePreview.toCount} คน • อสม.: {mergeHousePreview.toVhv})
+                </div>
+                {mergeHousePreview.duplicateWarnings?.length > 0 && (
+                  <div className="text-danger mt-1">
+                    ⚠️ พบคนเพิ่มใหม่ซ้ำกับ HOSxP ในบ้านปลายทาง {mergeHousePreview.duplicateWarnings.length} คู่ (แนะนำกด &ldquo;รวม/ลบซ้ำ&rdquo; ต่อหลังรวมบ้าน)
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="alert alert-danger small py-2 px-3 mb-2">
+                ไม่พบบ้านเลขที่ {mergeToHouse.trim()} ม.{mergeHouseTarget.moo} ในระบบ
+              </div>
+            )
+          ) : null}
+
+          <div className="mb-1">
+            <label className="form-label small fw-bold mb-1">เหตุผล / หมายเหตุ (ถ้ามี)</label>
+            <input
+              type="text"
+              className="form-control form-control-sm"
+              placeholder="เช่น อสม. พิมพ์เลขศูนย์นำหน้า 024/1"
+              value={mergeHouseReason}
+              onChange={(e) => setMergeHouseReason(e.target.value)}
+            />
+          </div>
+          {mergeHouseError && <div className="alert alert-danger py-2 small mt-2 mb-0">{mergeHouseError}</div>}
+        </ModalShell>
+      )}
+
+      {deleteTarget && isStaff && (
+        <ModalShell
+          title="ลบรายการคีย์ผิด (เฉพาะรหัส P-...)"
+          icon="fa-trash-can"
+          variant="warning"
+          zIndex={1060}
+          onClose={() => !deleteBusy && setDeleteTarget(null)}
+          footer={
+            <>
+              <button
+                type="button"
+                className="btn btn-outline-secondary rounded-pill px-3"
+                disabled={deleteBusy}
+                onClick={() => setDeleteTarget(null)}
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger fw-bold rounded-pill px-4"
+                disabled={deleteBusy || deleteReason.trim().length < 3}
+                onClick={executeDeleteNewPerson}
+              >
+                {deleteBusy ? 'กำลังลบ...' : '🗑️ ยืนยันลบรายการนี้'}
+              </button>
+            </>
+          }
+        >
+          <div className="alert alert-light border small mb-3">
+            <div>
+              <strong>{deleteTarget.fullname}</strong> ({deleteTarget.person_id})
+            </div>
+            <div className="text-muted">
+              บ้านเลขที่ {deleteTarget.house || '-'} หมู่ {deleteTarget.moo || '-'} • อสม. {deleteTarget.vhv || '-'}
+            </div>
+          </div>
+          <label className="form-label small fw-bold mb-1">เหตุผลที่ลบ * (อย่างน้อย 3 ตัวอักษร)</label>
+          <input
+            type="text"
+            className="form-control"
+            placeholder="เช่น พิมพ์ชื่อซ้ำ / คีย์ผิดคน / ไม่มีตัวตน"
+            value={deleteReason}
+            onChange={(e) => {
+              setDeleteError('');
+              setDeleteReason(e.target.value);
+            }}
+          />
+          {deleteError && <div className="alert alert-danger py-2 small mt-2 mb-0">{deleteError}</div>}
+        </ModalShell>
       )}
     </section>
   );

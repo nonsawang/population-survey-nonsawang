@@ -14,8 +14,248 @@ import {
   findDuplicateMatches,
   buildMergedPopulationPatch,
 } from '@/lib/person-duplicate-merge.mjs';
+import {
+  normalizeHouseNo,
+  findSimilarHouses,
+  normalizePersonNameToken,
+} from '@/lib/new-house-utils.mjs';
 
 export const dynamic = 'force-dynamic';
+
+async function executeSingleDuplicateMerge({
+  url,
+  headers,
+  user,
+  token,
+  dupPersonId,
+  targetPersonId,
+  moveTargetToDupHouse = false,
+  reason = '',
+}) {
+  if (
+    !isTempNewPersonId(dupPersonId) ||
+    !isHosxpPersonId(targetPersonId) ||
+    dupPersonId === targetPersonId
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      payload: {
+        ok: false,
+        error: 'รหัสไม่ถูกต้อง — ต้องรวมจากคนเพิ่มใหม่ (P-...) เข้าสู่รหัส HOSxP เท่านั้น',
+      },
+    };
+  }
+
+  const pairRes = await fetch(
+    `${url}/rest/v1/population?${new URLSearchParams({
+      person_id: `in.(${dupPersonId},${targetPersonId})`,
+      select: '*',
+      limit: '2',
+    })}`,
+    { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) }
+  );
+  if (!pairRes.ok) {
+    return {
+      ok: false,
+      status: 503,
+      payload: { ok: false, error: 'ตรวจสอบข้อมูลทั้ง 2 รายการไม่สำเร็จ' },
+    };
+  }
+  const pairRows = await pairRes.json();
+  const dupRow = pairRows.find((r) => r.person_id === dupPersonId);
+  const targetRow = pairRows.find((r) => r.person_id === targetPersonId);
+  if (!dupRow) {
+    return {
+      ok: false,
+      status: 404,
+      payload: { ok: false, error: 'ไม่พบรายชื่อคนเพิ่มใหม่ (P-...) — อาจถูกรวมไปแล้ว' },
+    };
+  }
+  if (!targetRow) {
+    return {
+      ok: false,
+      status: 404,
+      payload: { ok: false, error: 'ไม่พบรหัส HOSxP ปลายทางในระบบ' },
+    };
+  }
+
+  const { patch, transferredFields } = buildMergedPopulationPatch(targetRow, dupRow, {
+    moveTargetToDupHouse,
+  });
+
+  // Prefer atomic PostgreSQL RPC when installed; otherwise fall back cleanly to service-role REST.
+  const rpcConfig = databaseConfig(false);
+  if (token) {
+    const rpcRes = await fetch(`${rpcConfig.url}/rest/v1/rpc/merge_duplicate_new_person`, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        apikey: rpcConfig.key,
+        Authorization: `Bearer ${rpcConfig.key}`,
+        'Content-Type': 'application/json',
+        'x-app-session': token,
+      },
+      body: JSON.stringify({
+        p_dup_person_id: dupPersonId,
+        p_target_person_id: targetPersonId,
+        p_patch: patch,
+        p_reason: reason || null,
+      }),
+    });
+    const rpcPayload = await rpcRes.json().catch(() => ({}));
+    if (rpcRes.ok) {
+      return {
+        ok: true,
+        status: 200,
+        payload: {
+          ok: true,
+          deletedPersonId: dupPersonId,
+          targetPersonId,
+          transferredFields,
+          mode: 'rpc',
+        },
+      };
+    }
+    const rawMsg = String(rpcPayload?.message || rpcPayload?.error || '');
+    const rawCode = String(rpcPayload?.code || '');
+    const rpcMissing =
+      rawCode === 'PGRST202' ||
+      rawCode === '42883' ||
+      rawMsg.includes('Could not find the function');
+    if (!rpcMissing) {
+      if (rawMsg.includes('FORBIDDEN')) {
+        return { ok: false, status: 403, payload: { ok: false, error: 'ไม่มีสิทธิ์รวมรายชื่อ' } };
+      }
+      if (rawMsg.includes('INVALID_MERGE_IDS')) {
+        return { ok: false, status: 400, payload: { ok: false, error: 'รหัสที่ระบุไม่ถูกต้อง' } };
+      }
+      if (rawMsg.includes('DUP_NOT_FOUND') || rawMsg.includes('TARGET_NOT_FOUND')) {
+        return {
+          ok: false,
+          status: 404,
+          payload: { ok: false, error: 'ไม่พบบุคคลที่ต้องการรวมแล้ว กรุณาโหลดหน้าใหม่' },
+        };
+      }
+      return { ok: false, status: 503, payload: { ok: false, error: 'รวมข้อมูลไม่สำเร็จ กรุณาลองใหม่' } };
+    }
+  }
+
+  // Zero-migration REST fallback
+  const patchRes = await fetch(
+    `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(targetPersonId)}`,
+    {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify(patch),
+    }
+  );
+  if (!patchRes.ok) {
+    return {
+      ok: false,
+      status: 503,
+      payload: {
+        ok: false,
+        error: 'อัปเดตข้อมูลรหัส HOSxP หลักไม่สำเร็จ ยกเลิกการลบรายการซ้ำเพื่อความปลอดภัย',
+      },
+    };
+  }
+
+  // Best-effort re-point 2570 screening records if table exists
+  try {
+    const scrRes = await fetch(
+      `${url}/rest/v1/annual_health_screenings_2570?${new URLSearchParams({
+        person_id: `in.(${dupPersonId},${targetPersonId})`,
+        select: 'id,person_id,fiscal_year',
+      })}`,
+      { headers, cache: 'no-store' }
+    );
+    if (scrRes.ok) {
+      const scrRows = await scrRes.json();
+      if (Array.isArray(scrRows) && scrRows.length) {
+        const targetYears = new Set(
+          scrRows.filter((r) => r.person_id === targetPersonId).map((r) => r.fiscal_year)
+        );
+        for (const sr of scrRows.filter((r) => r.person_id === dupPersonId)) {
+          if (!targetYears.has(sr.fiscal_year)) {
+            await fetch(
+              `${url}/rest/v1/annual_health_screenings_2570?id=eq.${encodeURIComponent(sr.id)}`,
+              {
+                method: 'PATCH',
+                headers,
+                body: JSON.stringify({
+                  person_id: targetPersonId,
+                  updated_at: new Date().toISOString(),
+                }),
+              }
+            ).catch(() => {});
+          } else {
+            await fetch(
+              `${url}/rest/v1/annual_health_screenings_2570?id=eq.${encodeURIComponent(sr.id)}`,
+              { method: 'DELETE', headers }
+            ).catch(() => {});
+          }
+        }
+      }
+    }
+  } catch {
+    // optional table
+  }
+
+  await fetch(
+    `${url}/rest/v1/house_transfer_requests?person_id=eq.${encodeURIComponent(dupPersonId)}`,
+    { method: 'DELETE', headers }
+  ).catch(() => {});
+
+  const delRes = await fetch(
+    `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(dupPersonId)}`,
+    { method: 'DELETE', headers }
+  );
+  if (!delRes.ok) {
+    const delErr = await delRes.json().catch(() => ({}));
+    if (delRes.status === 409 || String(delErr?.code || '') === '23503') {
+      return {
+        ok: false,
+        status: 409,
+        payload: {
+          ok: false,
+          error:
+            'มีประวัติอ้างอิงในระบบ (เช่น ประวัติยืนยันการสำรวจ) กรุณารัน migrations/20261124_merge_duplicate_new_person.sql ใน Supabase SQL Editor ก่อนรวมรายชื่อนี้',
+        },
+      };
+    }
+    return { ok: false, status: 503, payload: { ok: false, error: 'ลบรายการซ้ำไม่สำเร็จ กรุณาลองใหม่' } };
+  }
+
+  const dupFullname = `${dupRow.title || ''}${dupRow.fname || ''} ${dupRow.lname || ''}`.trim();
+  const targetFullname = `${targetRow.title || ''}${targetRow.fname || ''} ${targetRow.lname || ''}`.trim();
+  await fetch(`${url}/rest/v1/activity_logs`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      user_id: user.userId || null,
+      username: user.username || user.displayName || 'staff',
+      action: 'MERGE_NEW_PERSON',
+      details: `รวมข้อมูลและลบคนเพิ่มใหม่ ${dupFullname} (${dupPersonId}) เข้าสู่รหัส HOSxP ${targetFullname} (${targetPersonId}) บ้านเลขที่ ${
+        patch.house || dupRow.house || '-'
+      } ม.${patch.moo || dupRow.moo || '-'}${reason ? ` • เหตุผล: ${reason}` : ''}`,
+      target_id: targetPersonId,
+    }),
+  }).catch(() => {});
+
+  return {
+    ok: true,
+    status: 200,
+    payload: {
+      ok: true,
+      deletedPersonId: dupPersonId,
+      targetPersonId,
+      transferredFields,
+      mode: 'rest',
+    },
+  };
+}
 
 function isValidThaiCid(value) {
   const s = String(value || '').trim();
@@ -642,6 +882,180 @@ export async function POST(request) {
       });
     }
 
+    if (action === 'check_name') {
+      if (!['admin', 'staff', 'vhv'].includes(user.role)) {
+        return authResponse({ ok: false, error: 'ไม่มีสิทธิ์ใช้งาน' }, 403);
+      }
+      const cleanFname = String(body.fname || '')
+        .replace(/[*(),\r\n]/g, '')
+        .trim()
+        .replace(/\s+/g, ' ');
+      const cleanLname = String(body.lname || '')
+        .replace(/[*(),\r\n]/g, '')
+        .trim()
+        .replace(/\s+/g, ' ');
+      const excludePersonId = String(body.excludePersonId || '').trim();
+      const currentMoo = String(body.currentMoo || '').trim();
+      const currentHouse = String(body.currentHouse || '').trim();
+
+      if (cleanFname.length < 2) {
+        return authResponse({ ok: true, matches: [] });
+      }
+
+      const qParams = {
+        fname: `ilike.*${cleanFname}*`,
+        select:
+          'person_id,cid,title,fname,lname,birth_date,moo,house,vhv,chronic,residency_type,person_discharge_id,status_model_version',
+        limit: '25',
+      };
+      if (cleanLname.length >= 2) {
+        qParams.lname = `ilike.*${cleanLname}*`;
+      }
+
+      const res = await fetch(`${url}/rest/v1/population?${new URLSearchParams(qParams)}`, {
+        headers,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) return authResponse({ ok: false, error: 'ตรวจสอบชื่อซ้ำไม่สำเร็จ' }, 503);
+      const rawRows = await res.json();
+
+      const allowedMoos =
+        user.role === 'vhv'
+          ? new Set(
+              String(user.moo || '')
+                .split(',')
+                .map((m) => m.trim())
+                .filter(Boolean)
+            )
+          : null;
+
+      const normF = normalizePersonNameToken(cleanFname);
+      const normL = normalizePersonNameToken(cleanLname);
+
+      const matches = (rawRows || [])
+        .filter(
+          (r) =>
+            isActiveRecord(r) &&
+            (!excludePersonId || r.person_id !== excludePersonId) &&
+            !(
+              currentMoo &&
+              currentHouse &&
+              String(r.moo || '').trim() === currentMoo &&
+              String(r.house || '').trim() === currentHouse
+            )
+        )
+        .map((r) => {
+          const rowMoo = String(r.moo || '').trim();
+          const inScope = !allowedMoos || allowedMoos.has(rowMoo);
+          const exactMatch =
+            normalizePersonNameToken(r.fname) === normF &&
+            (!normL || normalizePersonNameToken(r.lname) === normL);
+          const isTemp = isTempNewPersonId(r.person_id);
+          const fullname = `${r.title || ''}${r.fname || ''} ${r.lname || ''}`.trim();
+          if (!inScope) {
+            return {
+              person_id: r.person_id,
+              fullname,
+              moo: rowMoo,
+              house: String(r.house || '').trim(),
+              isTemp,
+              inScope: false,
+              exactMatch,
+            };
+          }
+          return {
+            person_id: r.person_id,
+            cid: r.cid || '',
+            title: r.title || '',
+            fname: r.fname || '',
+            lname: r.lname || '',
+            fullname,
+            birth_date: r.birth_date || null,
+            moo: rowMoo,
+            house: String(r.house || '').trim(),
+            vhv: r.vhv || 'ไม่ระบุ',
+            chronic: r.chronic || 'ปกติ (ไม่มีโรค)',
+            isTemp,
+            inScope: true,
+            exactMatch,
+          };
+        })
+        .sort(
+          (a, b) =>
+            Number(b.exactMatch) - Number(a.exactMatch) ||
+            Number(b.inScope) - Number(a.inScope) ||
+            Number(a.isTemp) - Number(b.isTemp)
+        )
+        .slice(0, 8);
+
+      return authResponse({ ok: true, matches });
+    }
+
+    if (action === 'check_similar_houses') {
+      if (!['admin', 'staff', 'vhv'].includes(user.role)) {
+        return authResponse({ ok: false, error: 'ไม่มีสิทธิ์ใช้งาน' }, 403);
+      }
+      const targetMoo = String(body.moo || '').trim();
+      const targetHouse = String(body.house || '').trim();
+      if (!targetMoo || !targetHouse) {
+        return authResponse({ ok: true, normalizedHouse: '', matches: [] });
+      }
+      if (user.role === 'vhv') {
+        const allowedMoos = String(user.moo || '')
+          .split(',')
+          .map((m) => m.trim())
+          .filter(Boolean);
+        if (!allowedMoos.includes(targetMoo)) {
+          return authResponse({ ok: false, error: 'ไม่มีสิทธิ์เข้าถึงหมู่ ' + targetMoo }, 403);
+        }
+      }
+
+      const mooRows = await fetchAllPages(
+        url,
+        `/rest/v1/population?moo=eq.${encodeURIComponent(
+          targetMoo
+        )}&select=house,relation,title,fname,lname,latitude,longitude,person_discharge_id,status_model_version,residency_type&order=person_id.asc`,
+        'person_id',
+        headers,
+        1000
+      );
+
+      const houseMap = new Map();
+      for (const r of mooRows) {
+        if (!isActiveRecord(r)) continue;
+        const hNo = String(r.house || '').trim();
+        if (!hNo || hNo === '-') continue;
+        if (!houseMap.has(hNo)) {
+          houseMap.set(hNo, {
+            house: hNo,
+            moo: targetMoo,
+            memberCount: 0,
+            headName: '',
+            hasGps: false,
+          });
+        }
+        const entry = houseMap.get(hNo);
+        entry.memberCount += 1;
+        const full = `${r.title || ''}${r.fname || ''} ${r.lname || ''}`.trim();
+        if (String(r.relation || '').trim() === 'เจ้าบ้าน' || !entry.headName) {
+          entry.headName = full;
+        }
+        const lat = Number(r.latitude);
+        const lng = Number(r.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0) {
+          entry.hasGps = true;
+        }
+      }
+
+      const matches = findSimilarHouses(targetHouse, [...houseMap.values()], 6);
+      return authResponse({
+        ok: true,
+        normalizedHouse: normalizeHouseNo(targetHouse),
+        matches,
+      });
+    }
+
     if (action === 'merge_duplicate') {
       if (isReadOnly()) return readOnlyResponse();
       if (!['admin', 'staff'].includes(user.role)) {
@@ -651,165 +1065,276 @@ export async function POST(request) {
         );
       }
 
-      const dupPersonId = String(body.dupPersonId || '').trim();
-      const targetPersonId = String(body.targetPersonId || '').trim();
-      const reason = String(body.reason || '').trim().slice(0, 300);
-      const moveTargetToDupHouse = Boolean(body.moveTargetToDupHouse);
+      const token = await getSessionToken();
+      const result = await executeSingleDuplicateMerge({
+        url,
+        headers,
+        user,
+        token,
+        dupPersonId: String(body.dupPersonId || '').trim(),
+        targetPersonId: String(body.targetPersonId || '').trim(),
+        moveTargetToDupHouse: Boolean(body.moveTargetToDupHouse),
+        reason: String(body.reason || '').trim().slice(0, 300),
+      });
+      return authResponse(result.payload, result.status);
+    }
 
-      if (
-        !isTempNewPersonId(dupPersonId) ||
-        !isHosxpPersonId(targetPersonId) ||
-        dupPersonId === targetPersonId
-      ) {
+    if (action === 'batch_merge') {
+      if (isReadOnly()) return readOnlyResponse();
+      if (!['admin', 'staff'].includes(user.role)) {
         return authResponse(
-          {
+          { ok: false, error: 'อนุญาตเฉพาะเจ้าหน้าที่หรือผู้ดูแลระบบเท่านั้น' },
+          403
+        );
+      }
+      const pairs = Array.isArray(body.pairs) ? body.pairs : [];
+      if (pairs.length < 1 || pairs.length > 50) {
+        return authResponse(
+          { ok: false, error: 'กรุณาระบุรายการที่จะรวมระหว่าง 1 ถึง 50 รายการต่อครั้ง' },
+          400
+        );
+      }
+      const reason = String(body.reason || 'รวมอัตโนมัติรายการที่จับคู่ HOSxP แล้ว').trim().slice(0, 300);
+      const token = await getSessionToken();
+      const seenDup = new Set();
+      const results = [];
+      let mergedCount = 0;
+      let failedCount = 0;
+
+      for (const pair of pairs) {
+        const dupPersonId = String(pair?.dupPersonId || '').trim();
+        const targetPersonId = String(pair?.targetPersonId || '').trim();
+        if (!dupPersonId || seenDup.has(dupPersonId)) continue;
+        seenDup.add(dupPersonId);
+        const res = await executeSingleDuplicateMerge({
+          url,
+          headers,
+          user,
+          token,
+          dupPersonId,
+          targetPersonId,
+          moveTargetToDupHouse: Boolean(pair?.moveTargetToDupHouse),
+          reason,
+        });
+        if (res.ok) {
+          mergedCount += 1;
+          results.push({
+            dupPersonId,
+            targetPersonId,
+            ok: true,
+            transferredFields: res.payload.transferredFields || [],
+          });
+        } else {
+          failedCount += 1;
+          results.push({
+            dupPersonId,
+            targetPersonId,
             ok: false,
-            error: 'รหัสไม่ถูกต้อง — ต้องรวมจากคนเพิ่มใหม่ (P-...) เข้าสู่รหัส HOSxP เท่านั้น',
-          },
+            error: res.payload?.error || 'รวมข้อมูลไม่สำเร็จ',
+          });
+        }
+      }
+
+      return authResponse({ ok: true, mergedCount, failedCount, results });
+    }
+
+    if (action === 'merge_house_preview' || action === 'merge_house') {
+      if (!['admin', 'staff'].includes(user.role)) {
+        return authResponse(
+          { ok: false, error: 'อนุญาตเฉพาะเจ้าหน้าที่หรือผู้ดูแลระบบเท่านั้น' },
+          403
+        );
+      }
+      if (action === 'merge_house' && isReadOnly()) return readOnlyResponse();
+
+      const targetMoo = String(body.moo || '').trim();
+      const fromHouse = String(body.fromHouse || '').trim();
+      const toHouse = String(body.toHouse || '').trim();
+      const reason = String(body.reason || '').trim().slice(0, 300);
+
+      if (!targetMoo || !fromHouse || !toHouse || fromHouse === '-' || toHouse === '-') {
+        return authResponse({ ok: false, error: 'กรุณาระบุหมู่ บ้านต้นทาง และบ้านปลายทางให้ครบถ้วน' }, 400);
+      }
+      if (fromHouse === toHouse) {
+        return authResponse({ ok: false, error: 'บ้านต้นทางและบ้านปลายทางต้องไม่ซ้ำกัน' }, 400);
+      }
+
+      const [fromRes, toRes] = await Promise.all([
+        fetch(
+          `${url}/rest/v1/population?${new URLSearchParams({
+            moo: `eq.${targetMoo}`,
+            house: `eq.${fromHouse}`,
+            select: '*',
+            limit: '200',
+          })}`,
+          { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) }
+        ),
+        fetch(
+          `${url}/rest/v1/population?${new URLSearchParams({
+            moo: `eq.${targetMoo}`,
+            house: `eq.${toHouse}`,
+            select: '*',
+            limit: '200',
+          })}`,
+          { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) }
+        ),
+      ]);
+      if (!fromRes.ok || !toRes.ok) {
+        return authResponse({ ok: false, error: 'ตรวจสอบข้อมูลบ้านไม่สำเร็จ' }, 503);
+      }
+
+      const allFromRows = (await fromRes.json()) || [];
+      const allToRows = (await toRes.json()) || [];
+      const fromRows = allFromRows.filter(isActiveRecord);
+      const toRows = allToRows.filter(isActiveRecord);
+
+      const toVhvRow = toRows.find((r) => r.vhv && String(r.vhv).trim() && String(r.vhv).trim() !== 'ไม่ระบุ');
+      const toVhv = toVhvRow ? String(toVhvRow.vhv).trim() : '';
+      const toGpsRow = toRows.find((r) => {
+        const lat = Number(r.latitude);
+        const lng = Number(r.longitude);
+        return Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0 && lng !== 0;
+      });
+      const toGps = toGpsRow
+        ? { latitude: Number(toGpsRow.latitude), longitude: Number(toGpsRow.longitude) }
+        : null;
+
+      const hosxpToRows = toRows.filter((r) => isHosxpPersonId(r.person_id));
+      const duplicateWarnings = [];
+      for (const pRow of fromRows.filter((r) => isTempNewPersonId(r.person_id))) {
+        const matches = findDuplicateMatches(pRow, hosxpToRows);
+        if (matches.length > 0) {
+          const top = matches[0];
+          duplicateWarnings.push({
+            dupPersonId: pRow.person_id,
+            dupFullname: `${pRow.title || ''}${pRow.fname || ''} ${pRow.lname || ''}`.trim(),
+            targetPersonId: top.personId,
+            targetFullname: `${top.raw.title || ''}${top.raw.fname || ''} ${top.raw.lname || ''}`.trim(),
+            matchReason: top.matchReason,
+          });
+        }
+      }
+
+      if (action === 'merge_house_preview') {
+        return authResponse({
+          ok: true,
+          moo: targetMoo,
+          fromHouse,
+          toHouse,
+          fromCount: fromRows.length,
+          toCount: toRows.length,
+          toExists: toRows.length > 0,
+          toVhv: toVhv || 'ไม่ระบุ',
+          toHasGps: Boolean(toGps),
+          duplicateWarnings,
+        });
+      }
+
+      if (allFromRows.length === 0) {
+        return authResponse({ ok: false, error: `ไม่พบข้อมูลบ้านเลขที่ ${fromHouse} ม.${targetMoo}` }, 404);
+      }
+      if (toRows.length === 0) {
+        return authResponse(
+          { ok: false, error: `ไม่พบบ้านเลขที่ปลายทาง ${toHouse} ม.${targetMoo} (ต้องรวมเข้าบ้านที่มีอยู่ในระบบเท่านั้น)` },
           400
         );
       }
 
-      const pairRes = await fetch(
+      const housePatch = {
+        house: toHouse,
+        ...(toVhv ? { vhv: toVhv } : {}),
+        ...(toGps ? { latitude: toGps.latitude, longitude: toGps.longitude } : {}),
+        updated_at: new Date().toISOString(),
+      };
+
+      const moveRes = await fetch(
         `${url}/rest/v1/population?${new URLSearchParams({
-          person_id: `in.(${dupPersonId},${targetPersonId})`,
-          select: '*',
-          limit: '2',
+          moo: `eq.${targetMoo}`,
+          house: `eq.${fromHouse}`,
+        })}`,
+        {
+          method: 'PATCH',
+          headers: { ...headers, Prefer: 'return=representation' },
+          body: JSON.stringify(housePatch),
+        }
+      );
+      if (!moveRes.ok) {
+        return authResponse({ ok: false, error: 'รวมบ้านไม่สำเร็จ กรุณาลองใหม่อีกครั้ง' }, 503);
+      }
+
+      await fetch(`${url}/rest/v1/activity_logs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          user_id: user.userId || null,
+          username: user.username || user.displayName || 'staff',
+          action: 'MERGE_HOUSE',
+          details: `รวมบ้านเลขที่ผิด ${fromHouse} → ${toHouse} (หมู่ ${targetMoo}) จำนวน ${allFromRows.length} รายการ${
+            reason ? ` • เหตุผล: ${reason}` : ''
+          }`,
+          target_id: `${targetMoo}-${toHouse}`,
+        }),
+      }).catch(() => {});
+
+      return authResponse({
+        ok: true,
+        movedCount: fromRows.length || allFromRows.length,
+        moo: targetMoo,
+        fromHouse,
+        toHouse,
+        targetVhv: toVhv || 'คงเดิม',
+      });
+    }
+
+    if (action === 'delete_new_person') {
+      if (isReadOnly()) return readOnlyResponse();
+      if (!['admin', 'staff'].includes(user.role)) {
+        return authResponse(
+          { ok: false, error: 'อนุญาตเฉพาะเจ้าหน้าที่หรือผู้ดูแลระบบเท่านั้น' },
+          403
+        );
+      }
+
+      const personId = String(body.personId || '').trim();
+      const reason = String(body.reason || '').trim().slice(0, 300);
+
+      if (!isTempNewPersonId(personId)) {
+        return authResponse(
+          { ok: false, error: 'ลบได้เฉพาะคนเพิ่มใหม่ชั่วคราว (P-...) เท่านั้น ห้ามลบรหัส HOSxP' },
+          400
+        );
+      }
+      if (reason.length < 3) {
+        return authResponse({ ok: false, error: 'กรุณาระบุเหตุผลการลบอย่างน้อย 3 ตัวอักษร' }, 400);
+      }
+
+      const targetRes = await fetch(
+        `${url}/rest/v1/population?${new URLSearchParams({
+          person_id: `eq.${personId}`,
+          select: 'person_id,title,fname,lname,moo,house',
+          limit: '1',
         })}`,
         { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) }
       );
-      if (!pairRes.ok) {
-        return authResponse({ ok: false, error: 'ตรวจสอบข้อมูลทั้ง 2 รายการไม่สำเร็จ' }, 503);
+      if (!targetRes.ok) {
+        return authResponse({ ok: false, error: 'ตรวจสอบรายการที่ต้องการลบไม่สำเร็จ' }, 503);
       }
-      const pairRows = await pairRes.json();
-      const dupRow = pairRows.find((r) => r.person_id === dupPersonId);
-      const targetRow = pairRows.find((r) => r.person_id === targetPersonId);
-      if (!dupRow) {
-        return authResponse({ ok: false, error: 'ไม่พบรายชื่อคนเพิ่มใหม่ (P-...) — อาจถูกรวมไปแล้ว' }, 404);
-      }
+      const targetRow = (await targetRes.json())?.[0];
       if (!targetRow) {
-        return authResponse({ ok: false, error: 'ไม่พบรหัส HOSxP ปลายทางในระบบ' }, 404);
-      }
-
-      const { patch, transferredFields } = buildMergedPopulationPatch(targetRow, dupRow, {
-        moveTargetToDupHouse,
-      });
-
-      // Prefer atomic PostgreSQL RPC when installed; otherwise fall back cleanly to service-role REST.
-      const rpcConfig = databaseConfig(false);
-      const token = await getSessionToken();
-      if (token) {
-        const rpcRes = await fetch(`${rpcConfig.url}/rest/v1/rpc/merge_duplicate_new_person`, {
-          method: 'POST',
-          cache: 'no-store',
-          signal: AbortSignal.timeout(15000),
-          headers: {
-            apikey: rpcConfig.key,
-            Authorization: `Bearer ${rpcConfig.key}`,
-            'Content-Type': 'application/json',
-            'x-app-session': token,
-          },
-          body: JSON.stringify({
-            p_dup_person_id: dupPersonId,
-            p_target_person_id: targetPersonId,
-            p_patch: patch,
-            p_reason: reason || null,
-          }),
-        });
-        const rpcPayload = await rpcRes.json().catch(() => ({}));
-        if (rpcRes.ok) {
-          return authResponse({
-            ok: true,
-            deletedPersonId: dupPersonId,
-            targetPersonId,
-            transferredFields,
-            mode: 'rpc',
-          });
-        }
-        const rawMsg = String(rpcPayload?.message || rpcPayload?.error || '');
-        const rawCode = String(rpcPayload?.code || '');
-        const rpcMissing =
-          rawCode === 'PGRST202' ||
-          rawCode === '42883' ||
-          rawMsg.includes('Could not find the function');
-        if (!rpcMissing) {
-          if (rawMsg.includes('FORBIDDEN')) {
-            return authResponse({ ok: false, error: 'ไม่มีสิทธิ์รวมรายชื่อ' }, 403);
-          }
-          if (rawMsg.includes('INVALID_MERGE_IDS')) {
-            return authResponse({ ok: false, error: 'รหัสที่ระบุไม่ถูกต้อง' }, 400);
-          }
-          if (rawMsg.includes('DUP_NOT_FOUND') || rawMsg.includes('TARGET_NOT_FOUND')) {
-            return authResponse({ ok: false, error: 'ไม่พบบุคคลที่ต้องการรวมแล้ว กรุณาโหลดหน้าใหม่' }, 404);
-          }
-          return authResponse({ ok: false, error: 'รวมข้อมูลไม่สำเร็จ กรุณาลองใหม่' }, 503);
-        }
-      }
-
-      // Zero-migration REST fallback
-      const patchRes = await fetch(
-        `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(targetPersonId)}`,
-        {
-          method: 'PATCH',
-          headers,
-          body: JSON.stringify(patch),
-        }
-      );
-      if (!patchRes.ok) {
-        return authResponse(
-          { ok: false, error: 'อัปเดตข้อมูลรหัส HOSxP หลักไม่สำเร็จ ยกเลิกการลบรายการซ้ำเพื่อความปลอดภัย' },
-          503
-        );
-      }
-
-      // Best-effort re-point 2570 screening records if table exists
-      try {
-        const scrRes = await fetch(
-          `${url}/rest/v1/annual_health_screenings_2570?${new URLSearchParams({
-            person_id: `in.(${dupPersonId},${targetPersonId})`,
-            select: 'id,person_id,fiscal_year',
-          })}`,
-          { headers, cache: 'no-store' }
-        );
-        if (scrRes.ok) {
-          const scrRows = await scrRes.json();
-          if (Array.isArray(scrRows) && scrRows.length) {
-            const targetYears = new Set(
-              scrRows.filter((r) => r.person_id === targetPersonId).map((r) => r.fiscal_year)
-            );
-            for (const sr of scrRows.filter((r) => r.person_id === dupPersonId)) {
-              if (!targetYears.has(sr.fiscal_year)) {
-                await fetch(
-                  `${url}/rest/v1/annual_health_screenings_2570?id=eq.${encodeURIComponent(sr.id)}`,
-                  {
-                    method: 'PATCH',
-                    headers,
-                    body: JSON.stringify({
-                      person_id: targetPersonId,
-                      updated_at: new Date().toISOString(),
-                    }),
-                  }
-                ).catch(() => {});
-              } else {
-                await fetch(
-                  `${url}/rest/v1/annual_health_screenings_2570?id=eq.${encodeURIComponent(sr.id)}`,
-                  { method: 'DELETE', headers }
-                ).catch(() => {});
-              }
-            }
-          }
-        }
-      } catch {
-        // optional table
+        return authResponse({ ok: false, error: 'ไม่พบรายชื่อนี้ในระบบ — อาจถูกลบไปแล้ว' }, 404);
       }
 
       await fetch(
-        `${url}/rest/v1/house_transfer_requests?person_id=eq.${encodeURIComponent(dupPersonId)}`,
+        `${url}/rest/v1/house_transfer_requests?person_id=eq.${encodeURIComponent(personId)}`,
+        { method: 'DELETE', headers }
+      ).catch(() => {});
+      await fetch(
+        `${url}/rest/v1/annual_health_screenings_2570?person_id=eq.${encodeURIComponent(personId)}`,
         { method: 'DELETE', headers }
       ).catch(() => {});
 
       const delRes = await fetch(
-        `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(dupPersonId)}`,
+        `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(personId)}`,
         { method: 'DELETE', headers }
       );
       if (!delRes.ok) {
@@ -818,38 +1343,30 @@ export async function POST(request) {
           return authResponse(
             {
               ok: false,
-              error:
-                'มีประวัติอ้างอิงในระบบ (เช่น ประวัติยืนยันการสำรวจ) กรุณารัน migrations/20261124_merge_duplicate_new_person.sql ใน Supabase SQL Editor ก่อนรวมรายชื่อนี้',
+              error: 'มีประวัติอ้างอิงในระบบ (เช่น ประวัติยืนยันสำรวจ) กรุณาใช้ปุ่ม "รวมและลบซ้ำ" แทน',
             },
             409
           );
         }
-        return authResponse({ ok: false, error: 'ลบรายการซ้ำไม่สำเร็จ กรุณาลองใหม่' }, 503);
+        return authResponse({ ok: false, error: 'ลบรายการไม่สำเร็จ กรุณาลองใหม่' }, 503);
       }
 
-      const dupFullname = `${dupRow.title || ''}${dupRow.fname || ''} ${dupRow.lname || ''}`.trim();
-      const targetFullname = `${targetRow.title || ''}${targetRow.fname || ''} ${targetRow.lname || ''}`.trim();
+      const fullname = `${targetRow.title || ''}${targetRow.fname || ''} ${targetRow.lname || ''}`.trim();
       await fetch(`${url}/rest/v1/activity_logs`, {
         method: 'POST',
         headers,
         body: JSON.stringify({
           user_id: user.userId || null,
           username: user.username || user.displayName || 'staff',
-          action: 'MERGE_NEW_PERSON',
-          details: `รวมข้อมูลและลบคนเพิ่มใหม่ ${dupFullname} (${dupPersonId}) เข้าสู่รหัส HOSxP ${targetFullname} (${targetPersonId}) บ้านเลขที่ ${
-            patch.house || dupRow.house || '-'
-          } ม.${patch.moo || dupRow.moo || '-'}${reason ? ` • เหตุผล: ${reason}` : ''}`,
-          target_id: targetPersonId,
+          action: 'DELETE_NEW_PERSON',
+          details: `ลบรายการคนเพิ่มใหม่ที่คีย์ผิด ${fullname} (${personId}) บ้าน ${targetRow.house || '-'} ม.${
+            targetRow.moo || '-'
+          } • เหตุผล: ${reason}`,
+          target_id: personId,
         }),
       }).catch(() => {});
 
-      return authResponse({
-        ok: true,
-        deletedPersonId: dupPersonId,
-        targetPersonId,
-        transferredFields,
-        mode: 'rest',
-      });
+      return authResponse({ ok: true, deletedPersonId: personId });
     }
 
     return authResponse({ error: 'INVALID_ACTION' }, 400);
