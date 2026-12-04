@@ -316,6 +316,7 @@ export default function AnnualHealthScreening2570Modal({
   const readOnlyUser = user?.role === 'manager';
   const [activeTab, setActiveTab] = useState('general');
   const [showAll22, setShowAll22] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -324,6 +325,24 @@ export default function AnnualHealthScreening2570Modal({
   const [alreadyScreened, setAlreadyScreened] = useState(false);
   const [copiedCodes, setCopiedCodes] = useState(false);
   const [resolvedPerson, setResolvedPerson] = useState(person);
+  const moreMenuRef = useRef(null);
+  const bodyRef = useRef(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return undefined;
+    const onPointerDown = (e) => {
+      if (!moreMenuRef.current?.contains(e.target)) setMoreMenuOpen(false);
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
 
   useEffect(() => {
     setResolvedPerson(person);
@@ -409,6 +428,39 @@ export default function AnnualHealthScreening2570Modal({
   );
   const profile = evaluation.profile;
   const targets = evaluation.targets;
+
+  const visibleTabs = useMemo(() => {
+    if (profile.age >= 60 || showAll22) return TABS;
+    return [
+      TABS[0],
+      TABS[1],
+      TABS[2],
+      { id: 'elderly2', label: '4. สรุป & เซ็นชื่อยินยอม', short: 'สรุป & เซ็นชื่อ' },
+    ];
+  }, [profile.age, showAll22]);
+
+  useEffect(() => {
+    if (!visibleTabs.some((t) => t.id === activeTab)) {
+      setActiveTab(visibleTabs[0].id);
+    }
+  }, [visibleTabs, activeTab]);
+
+  const currentStepIndex = Math.max(0, visibleTabs.findIndex((t) => t.id === activeTab));
+  const isFirstStep = currentStepIndex === 0;
+  const isLastStep = currentStepIndex === visibleTabs.length - 1;
+  const stepPct = Math.round(((currentStepIndex + 1) / visibleTabs.length) * 100);
+
+  const goToTab = (tabId) => {
+    setActiveTab(tabId);
+    setMoreMenuOpen(false);
+    bodyRef.current?.scrollTo?.({ top: 0, behavior: 'smooth' });
+  };
+  const goPrevStep = () => {
+    if (currentStepIndex > 0) goToTab(visibleTabs[currentStepIndex - 1].id);
+  };
+  const goNextStep = () => {
+    if (currentStepIndex < visibleTabs.length - 1) goToTab(visibleTabs[currentStepIndex + 1].id);
+  };
 
   const updateSection = (sectionKey, patch) => {
     setSaveOk(false);
@@ -627,7 +679,7 @@ export default function AnnualHealthScreening2570Modal({
 
   return (
     <div
-      className="modal fade show d-block"
+      className="modal fade show d-block screening-modal-2570"
       role="dialog"
       aria-modal="true"
       aria-label={`คัดกรองภาวะสุขภาพประจำปี 2570 ของ ${fullName}`}
@@ -635,34 +687,106 @@ export default function AnnualHealthScreening2570Modal({
     >
       <div className="modal-dialog modal-xl modal-dialog-scrollable modal-fullscreen-md-down">
         <div className="modal-content border-0 shadow-lg" style={{ borderRadius: 16, overflow: 'hidden' }}>
-          {/* Header */}
-          <div className="modal-header text-white py-3 px-3 px-md-4" style={{ background: 'var(--primary)' }}>
-            <div className="flex-grow-1">
-              <div className="d-flex align-items-center gap-2 flex-wrap">
-                <h5 className="modal-title fw-bold mb-0">
-                  🩺 คัดกรองภาวะสุขภาพประจำปี {FISCAL_YEAR_2570}
+          {/* Header กะทัดรัด 1 แถวบนมือถือ + เมนู ⋯ สำหรับตัวเลือกเสริม */}
+          <div className="modal-header text-white py-2 px-3 px-md-4 d-flex align-items-center justify-content-between gap-2" style={{ background: 'var(--primary)' }}>
+            <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+              <div className="d-flex align-items-center gap-2">
+                <h5 className="modal-title fw-bold mb-0 text-truncate" style={{ fontSize: '1rem' }}>
+                  🩺 {fullName}
                 </h5>
                 {alreadyScreened && (
-                  <span className="badge bg-success border border-white">✅ คัดกรองแล้ว</span>
+                  <span className="badge bg-success border border-white flex-shrink-0" style={{ fontSize: '.72rem' }}>
+                    ✓ แล้ว
+                  </span>
                 )}
               </div>
-              <div className="small opacity-90 mt-1 d-flex flex-wrap gap-2">
-                <span><strong>{fullName}</strong></span>
-                <span>• อายุ {profile.age} ปี (เกิด พ.ศ. {profile.birthYearBE})</span>
-                <span>• บ้าน {resolvedPerson.house || '-'} ม.{resolvedPerson.moo || '-'}</span>
+              <div className="small opacity-90 text-truncate" style={{ fontSize: '.78rem' }}>
+                ปี {FISCAL_YEAR_2570} • {profile.age} ปี • บ้าน {resolvedPerson.house || '-'} ม.{resolvedPerson.moo || '-'}
+                <span className="d-inline d-md-none ms-1 fw-bold">
+                  • {evaluation.risks.length === 0 ? 'ปกติ' : `เสี่ยง ${evaluation.risks.length}`}
+                </span>
               </div>
             </div>
-            <button
-              type="button"
-              className="btn-close btn-close-white ms-2"
-              aria-label="ปิด"
-              onClick={onClose}
-            />
+
+            <div className="d-flex align-items-center gap-1 flex-shrink-0">
+              <div ref={moreMenuRef} className="position-relative d-md-none">
+                <button
+                  type="button"
+                  onClick={() => setMoreMenuOpen((v) => !v)}
+                  aria-expanded={moreMenuOpen}
+                  aria-label="ตัวเลือกเพิ่มเติม"
+                  className="btn btn-sm text-white border border-white border-opacity-50 d-inline-flex align-items-center justify-content-center"
+                  style={{ width: 34, height: 34, borderRadius: 9, background: 'rgba(255,255,255,.16)' }}
+                >
+                  <i className="fa-solid fa-ellipsis-vertical" aria-hidden="true" />
+                </button>
+                {moreMenuOpen && (
+                  <div
+                    role="menu"
+                    className="position-absolute end-0 mt-1 bg-white text-dark border rounded-3 shadow-lg p-2"
+                    style={{ width: 268, zIndex: 1080 }}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="btn btn-sm btn-light w-100 text-start fw-semibold mb-1 px-2 py-2"
+                      onClick={() => {
+                        setShowAll22((v) => !v);
+                        setMoreMenuOpen(false);
+                      }}
+                    >
+                      {showAll22 ? '🎯 แสดงเฉพาะหมวดตามอายุ/เพศ' : '📋 แสดงครบทั้ง 22 หมวด'}
+                    </button>
+                    <div className="p-2 rounded-2 bg-light border mb-1 small">
+                      <div className="fw-bold mb-1">รหัส PP Special</div>
+                      <div className="d-flex flex-wrap gap-1 mb-1">
+                        {evaluation.ppSpecialCodes.length > 0 ? (
+                          evaluation.ppSpecialCodes.map((code) => (
+                            <span key={code} className="badge bg-info-subtle text-info-emphasis border border-info-subtle">
+                              {code}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="text-muted">ไม่มีรหัส PP Special</span>
+                        )}
+                      </div>
+                      {evaluation.ppSpecialCodes.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-primary w-100 fw-semibold mt-1"
+                          onClick={handleCopyPpCodes}
+                        >
+                          {copiedCodes ? '✅ คัดลอกแล้ว' : '📋 คัดลอกรหัส PP Special'}
+                        </button>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="btn btn-sm btn-outline-dark w-100 text-start fw-semibold px-2 py-2"
+                      onClick={() => {
+                        setMoreMenuOpen(false);
+                        handlePrint();
+                      }}
+                    >
+                      🖨️ พิมพ์ใบคัดกรอง A4 (22 หมวด)
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="btn-close btn-close-white ms-1"
+                aria-label="ปิด"
+                onClick={onClose}
+              />
+            </div>
           </div>
 
-          {/* Control Strip: Age-Filter Toggle & Section Tabs */}
-          <div className="bg-light border-bottom px-3 py-2">
-            <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
+          {/* Control Strip: Desktop Age-Filter + Mobile Step Progress + Tabs */}
+          <div className="bg-light border-bottom px-2 px-md-3 py-2">
+            <div className="d-none d-md-flex justify-content-between align-items-center flex-wrap gap-2 mb-2">
               <div className="btn-group" role="group" aria-label="ตัวกรองหมวดคัดกรอง">
                 <button
                   type="button"
@@ -686,25 +810,38 @@ export default function AnnualHealthScreening2570Modal({
               </span>
             </div>
 
+            {/* แถบความคืบหน้าบางสำหรับมือถือ */}
+            <div className="d-md-none mb-1 px-1">
+              <div className="d-flex justify-content-between align-items-center mb-1" style={{ fontSize: '.74rem' }}>
+                <span className="fw-bold text-primary">
+                  ขั้นที่ {currentStepIndex + 1}/{visibleTabs.length} • {visibleTabs[currentStepIndex]?.short}
+                </span>
+                <span className="text-muted">{stepPct}%</span>
+              </div>
+              <div className="progress" style={{ height: 4, borderRadius: 999, background: '#e2e8f0' }}>
+                <div className="progress-bar bg-primary" style={{ width: `${stepPct}%` }} />
+              </div>
+            </div>
+
             <div className="d-flex gap-1 overflow-auto pb-1">
-              {TABS.map((t) => {
+              {visibleTabs.map((t) => {
                 const isElderlyTab = t.id === 'elderly1' || t.id === 'elderly2';
                 return (
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => setActiveTab(t.id)}
+                    onClick={() => goToTab(t.id)}
                     className={`btn btn-sm fw-bold text-nowrap ${
                       activeTab === t.id
                         ? 'btn-dark text-white'
                         : 'btn-white bg-white border text-dark'
                     }`}
-                    style={{ minHeight: 40, borderRadius: 10 }}
+                    style={{ minHeight: 36, borderRadius: 10, fontSize: '.82rem' }}
                   >
                     <span className="d-none d-md-inline">{t.label}</span>
                     <span className="d-inline d-md-none">{t.short}</span>
                     {isElderlyTab && profile.age < 60 && !showAll22 && (
-                      <span className="ms-1 small opacity-75">(60+)</span>
+                      <span className="d-none d-md-inline ms-1 small opacity-75">(60+)</span>
                     )}
                   </button>
                 );
@@ -713,7 +850,7 @@ export default function AnnualHealthScreening2570Modal({
           </div>
 
           {/* Body */}
-          <div className="modal-body p-3 p-md-4" style={{ background: '#f8fafc' }}>
+          <div ref={bodyRef} className="modal-body p-3 p-md-4" style={{ background: '#f8fafc' }}>
             {loading && (
               <div className="text-center py-4">
                 <span className="spinner-border text-primary me-2" /> กำลังโหลดแบบฟอร์มคัดกรอง 2570...
@@ -870,6 +1007,7 @@ export default function AnnualHealthScreening2570Modal({
                       <label className="form-label fw-bold small">น้ำหนัก (กก.)</label>
                       <input
                         type="number"
+                        inputMode="decimal"
                         step="0.1"
                         className="form-control form-control-lg"
                         placeholder="เช่น 60"
@@ -881,6 +1019,7 @@ export default function AnnualHealthScreening2570Modal({
                       <label className="form-label fw-bold small">ส่วนสูง (ซม.)</label>
                       <input
                         type="number"
+                        inputMode="decimal"
                         step="0.1"
                         className="form-control form-control-lg"
                         placeholder="เช่น 165"
@@ -892,6 +1031,7 @@ export default function AnnualHealthScreening2570Modal({
                       <label className="form-label fw-bold small">รอบเอว (ซม.)</label>
                       <input
                         type="number"
+                        inputMode="decimal"
                         step="0.1"
                         className="form-control form-control-lg"
                         placeholder="เช่น 82"
@@ -923,6 +1063,7 @@ export default function AnnualHealthScreening2570Modal({
                       <div className="input-group input-group-lg">
                         <input
                           type="number"
+                          inputMode="numeric"
                           className="form-control"
                           placeholder="ตัวบน (SBP)"
                           value={formData.s2.sbp1}
@@ -931,6 +1072,7 @@ export default function AnnualHealthScreening2570Modal({
                         <span className="input-group-text">/</span>
                         <input
                           type="number"
+                          inputMode="numeric"
                           className="form-control"
                           placeholder="ตัวล่าง (DBP)"
                           value={formData.s2.dbp1}
@@ -939,6 +1081,7 @@ export default function AnnualHealthScreening2570Modal({
                         <span className="input-group-text">P</span>
                         <input
                           type="number"
+                          inputMode="numeric"
                           className="form-control"
                           placeholder="ชีพจร"
                           aria-label="ชีพจร ครั้งที่ 1 (ครั้ง/นาที)"
@@ -954,6 +1097,7 @@ export default function AnnualHealthScreening2570Modal({
                       <div className="input-group input-group-lg">
                         <input
                           type="number"
+                          inputMode="numeric"
                           className="form-control"
                           placeholder="ตัวบน (SBP)"
                           value={formData.s2.sbp2}
@@ -962,6 +1106,7 @@ export default function AnnualHealthScreening2570Modal({
                         <span className="input-group-text">/</span>
                         <input
                           type="number"
+                          inputMode="numeric"
                           className="form-control"
                           placeholder="ตัวล่าง (DBP)"
                           value={formData.s2.dbp2}
@@ -970,6 +1115,7 @@ export default function AnnualHealthScreening2570Modal({
                         <span className="input-group-text">P</span>
                         <input
                           type="number"
+                          inputMode="numeric"
                           className="form-control"
                           placeholder="ชีพจร"
                           aria-label="ชีพจร ครั้งที่ 2 (ครั้ง/นาที)"
@@ -1011,6 +1157,7 @@ export default function AnnualHealthScreening2570Modal({
                       <div className="input-group input-group-lg">
                         <input
                           type="number"
+                          inputMode="decimal"
                           className="form-control"
                           placeholder="ค่าน้ำตาล"
                           value={formData.s3.dtxMgDl}
@@ -2287,65 +2434,150 @@ export default function AnnualHealthScreening2570Modal({
             )}
           </div>
 
-          {/* Footer: PP Special Summary & Actions */}
-          <div className="modal-footer bg-white d-flex flex-column align-items-stretch gap-2 p-3 border-top">
-            <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 p-2 rounded-3 bg-light border">
-              <div className="d-flex align-items-center gap-1 flex-wrap small">
-                <strong className="me-1">รหัส PP Special:</strong>
-                {evaluation.ppSpecialCodes.length > 0 ? (
-                  evaluation.ppSpecialCodes.map((code) => (
-                    <span key={code} className="badge bg-info-subtle text-info-emphasis border border-info-subtle">
-                      {code}
-                    </span>
-                  ))
-                ) : (
-                  <span className="text-muted">ไม่มีรหัส PP Special สำหรับช่วงอายุนี้</span>
+          {/* Footer: Mobile 1-Row Stepper vs Desktop Full Summary */}
+          <div className="modal-footer bg-white d-flex flex-column align-items-stretch gap-2 p-2 p-md-3 border-top">
+            {/* Desktop Full Footer */}
+            <div className="d-none d-md-flex flex-column gap-2 w-100">
+              <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 p-2 rounded-3 bg-light border">
+                <div className="d-flex align-items-center gap-1 flex-wrap small">
+                  <strong className="me-1">รหัส PP Special:</strong>
+                  {evaluation.ppSpecialCodes.length > 0 ? (
+                    evaluation.ppSpecialCodes.map((code) => (
+                      <span key={code} className="badge bg-info-subtle text-info-emphasis border border-info-subtle">
+                        {code}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-muted">ไม่มีรหัส PP Special สำหรับช่วงอายุนี้</span>
+                  )}
+                </div>
+                {evaluation.ppSpecialCodes.length > 0 && (
+                  <button type="button" className="btn btn-sm btn-outline-primary fw-bold" onClick={handleCopyPpCodes}>
+                    {copiedCodes ? '✅ คัดลอกแล้ว' : '📋 คัดลอกรหัส PP Special'}
+                  </button>
                 )}
               </div>
-              {evaluation.ppSpecialCodes.length > 0 && (
-                <button type="button" className="btn btn-sm btn-outline-primary fw-bold" onClick={handleCopyPpCodes}>
-                  {copiedCodes ? '✅ คัดลอกแล้ว' : '📋 คัดลอกรหัส PP Special'}
-                </button>
-              )}
+
+              <div className="d-flex flex-wrap justify-content-between gap-2">
+                <div className="d-flex gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-outline-dark fw-bold"
+                    style={{ minHeight: 46, borderRadius: 12 }}
+                    onClick={handlePrint}
+                  >
+                    🖨️ พิมพ์ใบคัดกรอง A4 (ครบ 22 หมวด)
+                  </button>
+                  {!isFirstStep && (
+                    <button
+                      type="button"
+                      className="btn btn-outline-secondary fw-bold px-3"
+                      style={{ minHeight: 46, borderRadius: 12 }}
+                      onClick={goPrevStep}
+                    >
+                      ← ก่อนหน้า
+                    </button>
+                  )}
+                  {!isLastStep && (
+                    <button
+                      type="button"
+                      className="btn btn-outline-primary fw-bold px-3"
+                      style={{ minHeight: 46, borderRadius: 12 }}
+                      onClick={goNextStep}
+                    >
+                      ถัดไป →
+                    </button>
+                  )}
+                </div>
+
+                <div className="d-flex gap-2 ms-auto">
+                  <button
+                    type="button"
+                    className="btn btn-outline-secondary fw-bold px-3"
+                    style={{ minHeight: 46, borderRadius: 12 }}
+                    onClick={onClose}
+                  >
+                    ปิดหน้าต่าง
+                  </button>
+                  {!readOnlyUser && (
+                    <button
+                      type="button"
+                      disabled={loading || saving}
+                      className="btn btn-success fw-bold px-4 shadow-sm"
+                      style={{ minHeight: 46, borderRadius: 12 }}
+                      onClick={handleSave}
+                    >
+                      {saving ? (
+                        <>
+                          <span className="spinner-border spinner-border-sm me-1" /> กำลังบันทึก...
+                        </>
+                      ) : (
+                        '💾 บันทึกผลคัดกรองปี 2570'
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
-            <div className="d-flex flex-wrap justify-content-between gap-2">
+            {/* Mobile 1-Row Stepper Footer */}
+            <div className="d-flex d-md-none align-items-center gap-2 w-100">
               <button
                 type="button"
-                className="btn btn-outline-dark fw-bold"
-                style={{ minHeight: 46, borderRadius: 12 }}
-                onClick={handlePrint}
+                className="btn btn-light border fw-bold px-3 flex-shrink-0"
+                style={{ minHeight: 44, borderRadius: 12, fontSize: '.9rem' }}
+                onClick={isFirstStep ? onClose : goPrevStep}
               >
-                🖨️ พิมพ์ใบคัดกรอง A4 (ครบ 22 หมวด)
+                {isFirstStep ? 'ปิด' : '← ก่อนหน้า'}
               </button>
 
-              <div className="d-flex gap-2 ms-auto">
+              {!isLastStep && !readOnlyUser && (
                 <button
                   type="button"
-                  className="btn btn-outline-secondary fw-bold px-3"
-                  style={{ minHeight: 46, borderRadius: 12 }}
+                  disabled={loading || saving}
+                  className="btn btn-outline-success fw-bold px-3 flex-shrink-0"
+                  style={{ minHeight: 44, borderRadius: 12, fontSize: '.9rem' }}
+                  onClick={handleSave}
+                >
+                  {saving ? '...' : '💾 บันทึก'}
+                </button>
+              )}
+
+              {!isLastStep ? (
+                <button
+                  type="button"
+                  className="btn btn-primary fw-bold flex-grow-1 shadow-sm"
+                  style={{ minHeight: 44, borderRadius: 12, fontSize: '.95rem' }}
+                  onClick={goNextStep}
+                >
+                  ถัดไป →
+                </button>
+              ) : !readOnlyUser ? (
+                <button
+                  type="button"
+                  disabled={loading || saving}
+                  className="btn btn-success fw-bold flex-grow-1 shadow-sm"
+                  style={{ minHeight: 44, borderRadius: 12, fontSize: '.95rem' }}
+                  onClick={handleSave}
+                >
+                  {saving ? (
+                    <>
+                      <span className="spinner-border spinner-border-sm me-1" /> กำลังบันทึก...
+                    </>
+                  ) : (
+                    '💾 บันทึกผลคัดกรอง'
+                  )}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-secondary fw-bold flex-grow-1"
+                  style={{ minHeight: 44, borderRadius: 12, fontSize: '.95rem' }}
                   onClick={onClose}
                 >
                   ปิดหน้าต่าง
                 </button>
-                {!readOnlyUser && (
-                  <button
-                    type="button"
-                    disabled={loading || saving}
-                    className="btn btn-success fw-bold px-4 shadow-sm"
-                    style={{ minHeight: 46, borderRadius: 12 }}
-                    onClick={handleSave}
-                  >
-                    {saving ? (
-                      <>
-                        <span className="spinner-border spinner-border-sm me-1" /> กำลังบันทึก...
-                      </>
-                    ) : (
-                      '💾 บันทึกผลคัดกรองปี 2570'
-                    )}
-                  </button>
-                )}
-              </div>
+              )}
             </div>
           </div>
         </div>

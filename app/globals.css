@@ -469,3 +469,19 @@ body { background-color: var(--bg); font-family: 'Sarabun', sans-serif; }
     bottom: calc(64px + env(safe-area-inset-bottom));
   }
 }
+
+@media (max-width: 767px) {
+  .screening-modal-2570 .modal-dialog {
+    margin: 0;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+  .screening-modal-2570 .modal-content {
+    border-radius: 0 !important;
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+  .screening-modal-2570 .modal-footer {
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) !important;
+  }
+}

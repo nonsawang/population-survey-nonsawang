@@ -32,6 +32,7 @@ export default function ScreeningPage() {
   const [annualMoo, setAnnualMoo] = useState('');
   const [annualFilter, setAnnualFilter] = useState('all');
   const [annualAgeGroup, setAnnualAgeGroup] = useState('all');
+  const [showAnnualFilters, setShowAnnualFilters] = useState(false);
   const [annualCriteria, setAnnualCriteria] = useState({ q: '', moo: '', filter: 'all', ageGroup: 'all' });
   const [annualSearched, setAnnualSearched] = useState(false);
   const [annualPage, setAnnualPage] = useState(1);
@@ -107,12 +108,20 @@ export default function ScreeningPage() {
     }
   }, [user?.role, currentKPI]);
   const doSearch = () => { setAppliedTerm(searchTerm); setPage(1); setRetry(n=>n+1); };
-  const handleAnnualSearch = () => {
+  const handleAnnualSearch = (overrides = {}) => {
+    const nextQ = overrides.q !== undefined ? overrides.q : annualQuery;
+    const nextMoo = overrides.moo !== undefined ? overrides.moo : annualMoo;
+    const nextFilter = overrides.filter !== undefined ? overrides.filter : annualFilter;
+    const nextAgeGroup = overrides.ageGroup !== undefined ? overrides.ageGroup : annualAgeGroup;
+    if (overrides.q !== undefined) setAnnualQuery(nextQ);
+    if (overrides.moo !== undefined) setAnnualMoo(nextMoo);
+    if (overrides.filter !== undefined) setAnnualFilter(nextFilter);
+    if (overrides.ageGroup !== undefined) setAnnualAgeGroup(nextAgeGroup);
     setAnnualCriteria({
-      q: annualQuery.trim(),
-      moo: annualMoo,
-      filter: annualFilter,
-      ageGroup: annualAgeGroup,
+      q: String(nextQ || '').trim(),
+      moo: nextMoo,
+      filter: nextFilter,
+      ageGroup: nextAgeGroup,
     });
     setAnnualPage(1);
     setAnnualSearched(true);
@@ -319,16 +328,21 @@ export default function ScreeningPage() {
               </div>
             )}
 
-            <div className="card shadow-sm border-0" style={{ borderRadius: 14 }}>
-              <div className="card-header text-white py-3" style={{ background: 'var(--primary)' }}>
-                <h6 className="mb-0 fw-bold">
-                  🩺 คัดกรองภาวะสุขภาพประจำปี 2570 (ครบ 22 หมวดตามเกณฑ์อายุ/เพศ)
-                </h6>
-                <small className="opacity-75">
-                  ค้นหาผู้รับบริการ กดเปิดแบบฟอร์ม 22 หมวด บันทึกผล คำนวณรหัส PP Special และพิมพ์ใบคัดกรอง A4
-                </small>
+            <div className="card shadow-sm border" style={{ borderRadius: 16, borderColor: '#e2e8f0' }}>
+              <div className="card-header text-white py-2 px-3 d-flex align-items-center justify-content-between gap-2" style={{ background: 'var(--primary)', borderRadius: '15px 15px 0 0' }}>
+                <div style={{ minWidth: 0 }}>
+                  <h6 className="mb-0 fw-bold text-truncate">
+                    🩺 คัดกรองภาวะสุขภาพประจำปี 2570
+                  </h6>
+                  <small className="opacity-75 d-none d-md-block">
+                    ค้นหาผู้รับบริการ กดเปิดแบบฟอร์ม 22 หมวด บันทึกผล คำนวณรหัส PP Special และพิมพ์ใบคัดกรอง A4
+                  </small>
+                </div>
+                <span className="badge bg-white text-primary fw-bold flex-shrink-0" style={{ fontSize: '.74rem' }}>
+                  22 หมวด
+                </span>
               </div>
-              <div className="card-body p-3 p-md-4">
+              <div className="card-body p-3">
                 {!isVhv && (
                   <div className="mb-3">
                     <button
@@ -352,92 +366,144 @@ export default function ScreeningPage() {
                   }}
                   className="mb-3"
                 >
-                  <div className="row g-2">
-                    <div className="col-12 col-md-4">
-                      <input
-                        type="search"
-                        className="form-control"
-                        style={{ minHeight: 44 }}
-                        placeholder="ค้นหาชื่อ เลขบัตร บ้านเลขที่..."
-                        value={annualQuery}
-                        onChange={(e) => setAnnualQuery(e.target.value)}
-                      />
-                    </div>
-                    <div className="col-6 col-md-2">
-                      <select
-                        className="form-select"
-                        style={{ minHeight: 44 }}
-                        value={annualMoo}
-                        onChange={(e) => setAnnualMoo(e.target.value)}
-                      >
-                        <option value="">ทุกหมู่</option>
-                        {annualVillageOptions.map((m) => (
-                          <option key={m} value={m}>หมู่ {m}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="col-6 col-md-3">
-                      <select
-                        className="form-select"
-                        style={{ minHeight: 44 }}
-                        value={annualAgeGroup}
-                        onChange={(e) => setAnnualAgeGroup(e.target.value)}
-                      >
-                        <option value="all">ทุกช่วงอายุ</option>
-                        <option value="elderly60">ผู้สูงอายุ 60+ (22 หมวด)</option>
-                        <option value="35plus">อายุ 35 ปีขึ้นไป</option>
-                        <option value="working15_59">วัยทำงาน 15–59 ปี</option>
-                        <option value="child0_14">เด็ก 0–14 ปี</option>
-                      </select>
-                    </div>
-                    <div className="col-12 col-md-3">
-                      <select
-                        className="form-select"
-                        style={{ minHeight: 44 }}
-                        value={annualFilter}
-                        onChange={(e) => setAnnualFilter(e.target.value)}
-                      >
-                        <option value="all">สถานะ: ทั้งหมด</option>
-                        <option value="pending">ยังไม่คัดกรองปี 70</option>
-                        <option value="screened">คัดกรองปี 70 แล้ว</option>
-                        <option value="risk">พบความเสี่ยง</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div className="d-flex flex-wrap gap-2 mt-2">
+                  {/* แถวค้นหาหลัก 1 แถว กระชับบนมือถือ */}
+                  <div className="d-flex gap-2">
+                    <input
+                      type="search"
+                      className="form-control"
+                      style={{ minHeight: 46, borderRadius: 12 }}
+                      placeholder="ค้นหาชื่อ บ้านเลขที่ หรือเลขบัตร..."
+                      aria-label="ค้นหาชื่อ บ้านเลขที่ หรือเลขบัตร"
+                      value={annualQuery}
+                      onChange={(e) => setAnnualQuery(e.target.value)}
+                    />
                     <button
                       type="submit"
-                      className="btn btn-primary fw-bold px-4"
-                      style={{ minHeight: 44, borderRadius: 10 }}
+                      className="btn btn-primary fw-bold px-3 flex-shrink-0"
+                      style={{ minHeight: 46, borderRadius: 12, whiteSpace: 'nowrap' }}
                       disabled={annualLoading}
                     >
                       {annualLoading ? (
-                        <>
-                          <span className="spinner-border spinner-border-sm me-1" /> กำลังค้นหา...
-                        </>
+                        <span className="spinner-border spinner-border-sm" />
                       ) : (
                         '🔍 ค้นหา'
                       )}
                     </button>
+                  </div>
+
+                  {/* ชิปกรองด่วน 1 แตะ + ปุ่มเปิด/ปิดตัวกรองละเอียด */}
+                  <div className="d-flex align-items-center gap-1 overflow-auto pt-2 pb-1">
+                    {[
+                      { key: 'pending', label: 'รอคัดกรอง', active: annualFilter === 'pending' && annualAgeGroup === 'all', patch: { filter: 'pending', ageGroup: 'all' } },
+                      { key: 'elderly60', label: 'ผู้สูงอายุ 60+', active: annualAgeGroup === 'elderly60', patch: { ageGroup: 'elderly60' } },
+                      { key: 'screened', label: 'คัดกรองแล้ว', active: annualFilter === 'screened' && annualAgeGroup === 'all', patch: { filter: 'screened', ageGroup: 'all' } },
+                      { key: 'all', label: 'ทั้งหมด', active: annualFilter === 'all' && annualAgeGroup === 'all' && !annualMoo, patch: { filter: 'all', ageGroup: 'all', moo: '' } },
+                    ].map((chip) => (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        onClick={() => handleAnnualSearch(chip.patch)}
+                        className={`btn btn-sm fw-semibold rounded-pill text-nowrap px-3 ${
+                          chip.active ? 'btn-primary text-white' : 'btn-light border text-dark'
+                        }`}
+                        style={{ minHeight: 34, fontSize: '.82rem' }}
+                      >
+                        {chip.label}
+                      </button>
+                    ))}
                     <button
                       type="button"
-                      className="btn btn-outline-secondary px-3"
-                      style={{ minHeight: 44, borderRadius: 10 }}
-                      disabled={!annualSearched && !annualQuery && !annualMoo && annualFilter === 'all' && annualAgeGroup === 'all'}
-                      onClick={resetAnnualSearch}
+                      onClick={() => setShowAnnualFilters((v) => !v)}
+                      aria-expanded={showAnnualFilters}
+                      className={`btn btn-sm fw-semibold rounded-pill text-nowrap px-3 ms-auto ${
+                        showAnnualFilters || annualMoo || annualAgeGroup !== 'all' || annualFilter !== 'all'
+                          ? 'btn-outline-primary bg-white'
+                          : 'btn-light border text-secondary'
+                      }`}
+                      style={{ minHeight: 34, fontSize: '.82rem' }}
                     >
-                      ล้างคำค้น
+                      ตัวกรอง {showAnnualFilters ? '▴' : '▾'}
                     </button>
                   </div>
+
+                  {/* แผงตัวกรองละเอียด (พับเก็บบนมือถือ เพื่อประหยัดพื้นที่หน้าจอ) */}
+                  {showAnnualFilters && (
+                    <div className="row g-2 mt-1 p-2 rounded-3 bg-light border fade-in">
+                      {annualVillageOptions.length > 1 && (
+                        <div className="col-6 col-md-4">
+                          <label className="small fw-semibold text-muted mb-1">หมู่บ้าน</label>
+                          <select
+                            className="form-select form-select-sm"
+                            style={{ minHeight: 40 }}
+                            value={annualMoo}
+                            onChange={(e) => setAnnualMoo(e.target.value)}
+                          >
+                            <option value="">ทุกหมู่</option>
+                            {annualVillageOptions.map((m) => (
+                              <option key={m} value={m}>หมู่ {m}</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                      <div className={annualVillageOptions.length > 1 ? 'col-6 col-md-4' : 'col-6'}>
+                        <label className="small fw-semibold text-muted mb-1">ช่วงอายุ</label>
+                        <select
+                          className="form-select form-select-sm"
+                          style={{ minHeight: 40 }}
+                          value={annualAgeGroup}
+                          onChange={(e) => setAnnualAgeGroup(e.target.value)}
+                        >
+                          <option value="all">ทุกช่วงอายุ</option>
+                          <option value="elderly60">ผู้สูงอายุ 60+ (22 หมวด)</option>
+                          <option value="35plus">อายุ 35 ปีขึ้นไป</option>
+                          <option value="working15_59">วัยทำงาน 15–59 ปี</option>
+                          <option value="child0_14">เด็ก 0–14 ปี</option>
+                        </select>
+                      </div>
+                      <div className={annualVillageOptions.length > 1 ? 'col-12 col-md-4' : 'col-6'}>
+                        <label className="small fw-semibold text-muted mb-1">สถานะคัดกรอง</label>
+                        <select
+                          className="form-select form-select-sm"
+                          style={{ minHeight: 40 }}
+                          value={annualFilter}
+                          onChange={(e) => setAnnualFilter(e.target.value)}
+                        >
+                          <option value="all">ทั้งหมด</option>
+                          <option value="pending">ยังไม่คัดกรองปี 70</option>
+                          <option value="screened">คัดกรองปี 70 แล้ว</option>
+                          <option value="risk">พบความเสี่ยง</option>
+                        </select>
+                      </div>
+                      <div className="col-12 d-flex gap-2 pt-1">
+                        <button
+                          type="submit"
+                          className="btn btn-sm btn-primary fw-bold flex-grow-1"
+                          style={{ minHeight: 38, borderRadius: 10 }}
+                          disabled={annualLoading}
+                        >
+                          ใช้ตัวกรองนี้
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-secondary px-3"
+                          style={{ minHeight: 38, borderRadius: 10 }}
+                          disabled={!annualSearched && !annualQuery && !annualMoo && annualFilter === 'all' && annualAgeGroup === 'all'}
+                          onClick={resetAnnualSearch}
+                        >
+                          ล้างทั้งหมด
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </form>
 
                 {!annualSearched && !annualLoading && !annualError && (
-                  <div className="text-center py-4 px-3 bg-light rounded-3 border">
-                    <div className="fw-bold text-primary mb-1" style={{ fontSize: '1.02rem' }}>
-                      🔍 กรุณาระบุคำค้นหาหรือเลือกตัวกรอง แล้วกดปุ่ม ค้นหา เพื่อแสดงรายชื่อ
+                  <div className="text-center py-3 px-3 bg-light rounded-3 border">
+                    <div className="fw-bold text-primary" style={{ fontSize: '.95rem' }}>
+                      🔍 พิมพ์ชื่อ / บ้านเลขที่ หรือแตะชิปด้านบนเพื่อดูรายชื่อ
                     </div>
-                    <div className="small text-muted">
-                      ค้นหาได้จาก ชื่อ–นามสกุล เลขบัตรประชาชน บ้านเลขที่ หรือเลือกหมู่บ้าน / ช่วงอายุ / สถานะที่ต้องการ
+                    <div className="small text-muted mt-1">
+                      กดเปิดแบบฟอร์มตามเกณฑ์อายุได้ทันที
                     </div>
                   </div>
                 )}
@@ -464,37 +530,47 @@ export default function ScreeningPage() {
                         const age = Number(p.profile?.age ?? p.age ?? 0);
                         const groupLabel =
                           age >= 60
-                            ? 'ผู้สูงอายุ 60+ (ครบ 22 หมวด)'
+                            ? '60+ (22 หมวด)'
                             : age >= 35
                             ? `35–59 ปี (${p.targetCount} หมวด)`
                             : age >= 15
                             ? `15–34 ปี (${p.targetCount} หมวด)`
-                            : `เด็ก 0–14 ปี (${p.targetCount} หมวด)`;
+                            : `0–14 ปี (${p.targetCount} หมวด)`;
                         const sc = p.screening?.screened
                           ? p.screening.riskCount > 0
                             ? 'danger'
                             : 'success'
                           : 'warning';
+                        const leftColor = sc === 'danger' ? '#dc2626' : sc === 'success' ? '#16a34a' : '#f59e0b';
                         return (
                           <div className="col-md-6" key={p.personId}>
-                            <div className={`card h-100 border-${sc} shadow-sm`} style={{ borderRadius: 12 }}>
-                              <div className="card-body p-3 d-flex flex-column justify-content-between gap-2">
-                                <div>
-                                  <div className="d-flex justify-content-between align-items-start gap-2">
-                                    <div className="fw-bold">{p.fullname}</div>
-                                    <span className={`badge bg-${sc === 'warning' ? 'warning-subtle text-warning-emphasis border border-warning-subtle' : sc === 'danger' ? 'danger' : 'success'}`}>
+                            <div
+                              className="card h-100 bg-white shadow-sm"
+                              style={{
+                                borderRadius: 14,
+                                border: '1px solid #e2e8f0',
+                                borderLeft: `4px solid ${leftColor}`,
+                              }}
+                            >
+                              <div className="card-body p-3 d-flex align-items-center justify-content-between gap-2">
+                                <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+                                  <div className="d-flex align-items-center gap-2 flex-wrap">
+                                    <span className="fw-bold text-dark" style={{ overflowWrap: 'anywhere' }}>
+                                      {p.fullname}
+                                    </span>
+                                    <span className={`badge bg-${sc === 'warning' ? 'warning-subtle text-warning-emphasis border border-warning-subtle' : sc === 'danger' ? 'danger' : 'success'}`} style={{ fontSize: '.72rem' }}>
                                       {p.screening?.screened
                                         ? p.screening.overallStatus
-                                        : 'รอคัดกรองปี 70'}
+                                        : 'รอคัดกรอง'}
                                     </span>
                                   </div>
                                   <div className="small text-muted mt-1">
-                                    อายุ {p.age} ปี • บ้าน {p.house} ม.{p.moo} • เลขบัตร {maskedScreeningCid(p.cid)}
+                                    อายุ {p.age} ปี • บ้าน {p.house} ม.{p.moo}
                                   </div>
                                   <div className="mt-1 d-flex flex-wrap gap-1">
-                                    <span className="badge bg-light text-dark border">{groupLabel}</span>
+                                    <span className="badge bg-light text-dark border" style={{ fontSize: '.72rem' }}>{groupLabel}</span>
                                     {p.screening?.screenDate && (
-                                      <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle">
+                                      <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle" style={{ fontSize: '.72rem' }}>
                                         ตรวจ {p.screening.screenDate}
                                       </span>
                                     )}
@@ -502,13 +578,13 @@ export default function ScreeningPage() {
                                 </div>
                                 <button
                                   type="button"
-                                  className={`btn btn-sm fw-bold w-100 ${
+                                  className={`btn btn-sm fw-bold flex-shrink-0 px-3 ${
                                     p.screening?.screened ? 'btn-outline-primary' : 'btn-primary text-white'
                                   }`}
-                                  style={{ minHeight: 42, borderRadius: 10 }}
+                                  style={{ minHeight: 40, borderRadius: 10, whiteSpace: 'nowrap' }}
                                   onClick={() => setAnnualModalPerson(p)}
                                 >
-                                  {p.screening?.screened ? '✏️ ดู / แก้ไข / พิมพ์ใบคัดกรองปี 70' : '🩺 เปิดแบบฟอร์มคัดกรองปี 70'}
+                                  {p.screening?.screened ? 'ดูผล ›' : 'คัดกรอง ›'}
                                 </button>
                               </div>
                             </div>

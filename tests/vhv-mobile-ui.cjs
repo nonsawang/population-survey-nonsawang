@@ -12,6 +12,7 @@ const jsxFiles = [
   'components/MyHouseSurveyProgress.jsx',
   'components/survey/PersonCard.jsx',
   'components/survey/ChronicEditor.jsx',
+  'components/survey/AnnualHealthScreening2570Modal.jsx',
   'app/my-houses/page.js',
   'app/page.js',
   'app/screening/page.js',
@@ -103,6 +104,25 @@ for (const file of jsxFiles) {
   assert.ok(css.includes('.survey-page.is-vhv-clean .card-person'));
   assert.ok(css.includes('body.has-vhv-bottom-nav .gis-map-shell'));
   assert.ok(css.includes('body.has-vhv-bottom-nav .screening-save-actions'));
+  assert.ok(css.includes('.screening-modal-2570 .modal-dialog'));
+  assert.ok(css.includes('.screening-modal-2570 .modal-content'));
+  assert.ok(css.includes('.screening-modal-2570 .modal-footer'));
+
+  // 7. Annual Health Screening 2570 mobile-first UI checks
+  assert.ok(screening.includes('showAnnualFilters'));
+  assert.ok(screening.includes('ตัวกรอง'));
+  assert.ok(screening.includes('รอคัดกรอง'));
+  assert.ok(screening.includes('ผู้สูงอายุ 60+'));
+
+  const modal2570 = read('components/survey/AnnualHealthScreening2570Modal.jsx');
+  assert.ok(modal2570.includes('screening-modal-2570'));
+  assert.ok(modal2570.includes('visibleTabs'));
+  assert.ok(modal2570.includes('profile.age >= 60 || showAll22'));
+  assert.ok(modal2570.includes('goPrevStep'));
+  assert.ok(modal2570.includes('goNextStep'));
+  assert.ok(modal2570.includes('moreMenuOpen'));
+  assert.ok(modal2570.includes('inputMode="decimal"'));
+  assert.ok(modal2570.includes('inputMode="numeric"'));
 }
 
 console.log('PASS VHV mobile UI Option 1: JSX parse, 4-tab bottom bar, top-right guide/logout, sticky house header, 2-tab PersonCard, anti-clipping, CSS clearances');
