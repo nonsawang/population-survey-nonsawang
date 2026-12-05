@@ -5,6 +5,7 @@ import { useAuth, ROLE_LABELS } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import ActivityLogPanel from '@/components/ActivityLogPanel';
 import NhsoApiSettingsCard from '@/components/NhsoApiSettingsCard';
+import VhvManagementTab from '@/components/VhvManagementTab';
 
 const ADMIN_ERROR_LABELS = {
   PASSWORD_TOO_SHORT: 'รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร',
@@ -265,6 +266,7 @@ export default function AdminPage() {
         <ul className="nav nav-tabs mb-3">
           {[
             { k: 'users', label: 'ผู้ใช้งาน', icon: 'users' },
+            { k: 'vhv', label: 'จัดการ อสม.', icon: 'user-nurse' },
             { k: 'nhso', label: 'เชื่อมต่อ NHSO API', icon: 'cloud' },
             { k: 'logs', label: 'บันทึก', icon: 'clipboard-list' },
             { k: 'password', label: 'เปลี่ยนรหัส', icon: 'key' },
@@ -285,6 +287,9 @@ export default function AdminPage() {
             </li>
           ))}
         </ul>
+
+        {/* VHV Management Tab */}
+        {tab === 'vhv' && <VhvManagementTab onChanged={loadUsers} />}
 
         {/* NHSO API Tab */}
         {tab === 'nhso' && (
