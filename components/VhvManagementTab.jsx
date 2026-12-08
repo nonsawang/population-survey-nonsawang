@@ -7,6 +7,8 @@ import {
   parseMooList,
   buildVhvInviteMessage,
 } from '@/lib/vhv-admin-utils.mjs';
+import VhvSplitHousesModal from './VhvSplitHousesModal';
+import VhvSyncCheckPanel from './VhvSyncCheckPanel';
 
 export default function VhvManagementTab({ onChanged }) {
   const [vhvs, setVhvs] = useState([]);
@@ -44,6 +46,10 @@ export default function VhvManagementTab({ onChanged }) {
   const [offboardReason, setOffboardReason] = useState('');
   const [offboardError, setOffboardError] = useState('');
   const [offboardSaving, setOffboardSaving] = useState(false);
+
+  // Phase 2: Split Houses Modal & Sync Check Panel State
+  const [showSyncCheck, setShowSyncCheck] = useState(false);
+  const [splitModalState, setSplitModalState] = useState(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -231,6 +237,13 @@ export default function VhvManagementTab({ onChanged }) {
   const submitOffboard = async () => {
     if (!offboardVhv || offboardSaving) return;
     setOffboardError('');
+    if (transferMode === 'split') {
+      const sourceVhv = offboardVhv;
+      const initialReason = offboardReason.trim();
+      setOffboardVhv(null);
+      setSplitModalState({ sourceVhv, mode: 'offboard', initialReason });
+      return;
+    }
     if (transferMode === 'transfer_all' && !targetVhvId) {
       setOffboardError('กรุณาเลือก อสม. คนใหม่ที่จะรับโอนบ้าน');
       return;
@@ -424,7 +437,16 @@ export default function VhvManagementTab({ onChanged }) {
           </div>
         </div>
 
-        <div className="d-flex align-items-center gap-2">
+        <div className="d-flex align-items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            className={`btn btn-sm rounded-pill fw-semibold ${
+              showSyncCheck ? 'btn-info text-dark' : 'btn-outline-info text-dark'
+            }`}
+            onClick={() => setShowSyncCheck((prev) => !prev)}
+          >
+            🩺 ตรวจสุขภาพชื่อ อสม. (Sync Check)
+          </button>
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary rounded-pill"
@@ -444,6 +466,18 @@ export default function VhvManagementTab({ onChanged }) {
           </button>
         </div>
       </div>
+
+      {/* Sync Check Panel */}
+      {showSyncCheck && (
+        <VhvSyncCheckPanel
+          onClose={() => setShowSyncCheck(false)}
+          onFixed={async (msg) => {
+            if (msg) setNotice({ type: 'success', text: msg });
+            await loadData();
+            if (onChanged) onChanged();
+          }}
+        />
+      )}
 
       {/* Table */}
       <div className="card shadow-sm border-0" style={{ borderRadius: 14, overflow: 'hidden' }}>
@@ -539,6 +573,22 @@ export default function VhvManagementTab({ onChanged }) {
                         >
                           ✏️ แก้ไข
                         </button>
+                        {v.house_count > 0 && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-info text-dark rounded-pill"
+                            onClick={() =>
+                              setSplitModalState({
+                                sourceVhv: v,
+                                mode: 'reassign',
+                                initialReason: '',
+                              })
+                            }
+                            title="เลือกแบ่งโอนบ้านบางหลังให้ อสม. อื่น"
+                          >
+                            🏘️ แบ่งโอนบ้าน
+                          </button>
+                        )}
                         {v.is_active && (
                           <button
                             type="button"
@@ -787,6 +837,26 @@ export default function VhvManagementTab({ onChanged }) {
                     )}
                   </div>
 
+                  <div className="form-check p-3 rounded-3 border mb-2">
+                    <input
+                      className="form-check-input"
+                      type="radio"
+                      name="offboardMode"
+                      id="modeSplit"
+                      checked={transferMode === 'split'}
+                      disabled={activeCandidates.length === 0 || offboardVhv.house_count === 0}
+                      onChange={() => setTransferMode('split')}
+                    />
+                    <label className="form-check-label fw-bold" htmlFor="modeSplit">
+                      แบ่งโอนรายหลัง (เลือกโอนให้ อสม. หลายคน)
+                    </label>
+                    {transferMode === 'split' && (
+                      <div className="small text-primary mt-1">
+                        กดปุ่ม "ถัดไป: เลือกบ้านที่จะแบ่งโอน" ด้านล่าง เพื่อติ๊กเลือกบ้านโอนให้ อสม. แต่ละคน
+                      </div>
+                    )}
+                  </div>
+
                   <div className="form-check p-3 rounded-3 border">
                     <input
                       className="form-check-input"
@@ -825,6 +895,9 @@ export default function VhvManagementTab({ onChanged }) {
                     {transferMode === 'transfer_all' && (
                       <li>โอนบ้านทั้งหมดไปให้ อสม. ผู้รับช่วงต่อทันที</li>
                     )}
+                    {transferMode === 'split' && (
+                      <li>เปิดตารางรายหลังให้แบ่งโอนไปยัง อสม. หลายคนก่อนถอดถอน</li>
+                    )}
                     <li>ลบชื่อออกจาก Dropdown ในหน้าสำรวจและระบบโอนบ้าน (<code>vhv_data</code>)</li>
                     <li>ปิดสิทธิ์การเข้าสู่ระบบ + ตัดเซสชันที่ล็อกอินค้าง + ยกเลิกการผูก LINE</li>
                     <li>เก็บประวัติการสำรวจเดิมของ อสม. เก่าไว้ครบถ้วน (ไม่ลบประวัติทิ้ง)</li>
@@ -841,17 +914,40 @@ export default function VhvManagementTab({ onChanged }) {
                 </button>
                 <button
                   type="button"
-                  className="btn btn-danger fw-bold rounded-pill px-4"
+                  className={`btn fw-bold rounded-pill px-4 ${
+                    transferMode === 'split' ? 'btn-primary' : 'btn-danger'
+                  }`}
                   disabled={offboardSaving || (transferMode === 'transfer_all' && !targetVhvId)}
                   onClick={submitOffboard}
                 >
-                  <i className="fa-solid fa-user-check me-1" />
-                  {offboardSaving ? 'กำลังดำเนินการ...' : 'ยืนยันถอดถอน / โอนงาน'}
+                  <i className={`fa-solid fa-${transferMode === 'split' ? 'arrow-right' : 'user-check'} me-1`} />
+                  {offboardSaving
+                    ? 'กำลังดำเนินการ...'
+                    : transferMode === 'split'
+                      ? 'ถัดไป: เลือกบ้านที่จะแบ่งโอน →'
+                      : 'ยืนยันถอดถอน / โอนงาน'}
                 </button>
               </div>
             </div>
           </div>
         </div>
+      )}
+
+      {/* Split Houses Modal (Standalone Reassign or Offboard Split) */}
+      {splitModalState && (
+        <VhvSplitHousesModal
+          sourceVhv={splitModalState.sourceVhv}
+          activeVhvs={vhvs.filter((x) => x.is_active)}
+          mode={splitModalState.mode}
+          initialReason={splitModalState.initialReason}
+          onClose={() => setSplitModalState(null)}
+          onCompleted={async ({ message }) => {
+            setSplitModalState(null);
+            setNotice({ type: 'success', text: message });
+            await loadData();
+            if (onChanged) onChanged();
+          }}
+        />
       )}
     </div>
   );

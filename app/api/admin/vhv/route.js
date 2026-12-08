@@ -14,6 +14,8 @@ import {
   normalizeVhvName,
   parseMooList,
   computeVhvSyncDiff,
+  groupHousesFromPopulation,
+  analyzeVhvSyncHealth,
 } from '@/lib/vhv-admin-utils.mjs';
 
 export const dynamic = 'force-dynamic';
@@ -198,61 +200,304 @@ async function fetchSingleVhv({ url, headers, vhvId }) {
   return { ok: true, status: 200, row: Array.isArray(rows) ? rows[0] || null : null };
 }
 
-export async function GET() {
+async function fetchPopulationAll({ url, headers, select = 'person_id,vhv,moo,house', vhvFilter = null }) {
+  const rows = [];
+  let lastPersonId = null;
+  for (let page = 0; page < 40; page += 1) {
+    const params = new URLSearchParams({
+      select,
+      order: 'person_id.asc',
+      limit: '1000',
+    });
+    if (vhvFilter !== null) params.set('vhv', `eq.${vhvFilter}`);
+    if (lastPersonId !== null) params.set('person_id', `gt.${lastPersonId}`);
+    const popRes = await fetch(`${url}/rest/v1/population?${params}`, {
+      headers,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!popRes.ok) return { ok: false, rows: [] };
+    const batch = await popRes.json().catch(() => []);
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    rows.push(...batch);
+    const nextId = String(batch[batch.length - 1]?.person_id || '');
+    if (batch.length < 1000 || !nextId || nextId === lastPersonId) break;
+    lastPersonId = nextId;
+  }
+  return { ok: true, rows };
+}
+
+async function executeSplitReassignments({
+  url,
+  headers,
+  sourceNames,
+  assignments,
+  activeVhvsById,
+  activeOtherUsers = [],
+}) {
+  if (!Array.isArray(assignments) || assignments.length === 0) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'กรุณากำหนดบ้านที่จะโอนอย่างน้อย 1 หลัง',
+    };
+  }
+
+  const normalizedSourceNames = Array.from(
+    new Set(
+      (sourceNames || []).flatMap((n) => [String(n || ''), normalizeVhvName(n)]).filter(Boolean)
+    )
+  );
+  if (normalizedSourceNames.length === 0) {
+    return { ok: false, status: 400, error: 'ไม่พบชื่อ อสม. ต้นทาง' };
+  }
+
+  // Validate and deduplicate by house key
+  const deduped = new Map();
+  for (const item of assignments) {
+    const moo = String(item?.moo ?? '').trim();
+    const house = String(item?.house ?? '').trim();
+    const targetVhvId = String(item?.targetVhvId ?? '').trim();
+    if (!moo || !house || !targetVhvId) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'ข้อมูลบ้านหรือ อสม. ปลายทางไม่ครบถ้วน',
+      };
+    }
+    const targetUser = activeVhvsById.get(targetVhvId);
+    if (!targetUser || targetUser.is_active === false || targetUser.role !== 'vhv') {
+      return {
+        ok: false,
+        status: 400,
+        error: 'พบ อสม. ปลายทางที่ไม่อยู่ในสถานะใช้งาน',
+      };
+    }
+    deduped.set(`${moo}::${house}`, { moo, house, targetUser });
+  }
+
+  const items = Array.from(deduped.values());
+  const movedPersonIds = new Set();
+  const movedHouseKeys = new Set();
+  const breakdownMap = new Map();
+  const ensurePairsMap = new Map();
+
+  for (let i = 0; i < items.length; i += 5) {
+    const chunk = items.slice(i, i + 5);
+    const results = await Promise.all(
+      chunk.map(async ({ moo, house, targetUser }) => {
+        const targetName =
+          normalizeVhvName(targetUser.display_name) || String(targetUser.display_name || '').trim();
+        let anyFailed = false;
+        const matchedRows = [];
+
+        for (const srcName of normalizedSourceNames) {
+          const patchRes = await fetch(
+            `${url}/rest/v1/population?${new URLSearchParams({
+              vhv: `eq.${srcName}`,
+              moo: `eq.${moo}`,
+              house: `eq.${house}`,
+              select: 'person_id,moo,house',
+            })}`,
+            {
+              method: 'PATCH',
+              headers: { ...headers, Prefer: 'return=representation' },
+              body: JSON.stringify({ vhv: targetName }),
+              signal: AbortSignal.timeout(15000),
+            }
+          );
+          if (!patchRes.ok) {
+            anyFailed = true;
+            break;
+          }
+          const patched = await patchRes.json().catch(() => []);
+          if (Array.isArray(patched)) matchedRows.push(...patched);
+        }
+
+        return { anyFailed, matchedRows, targetUser, targetName, moo };
+      })
+    );
+
+    for (const resItem of results) {
+      if (resItem.anyFailed) {
+        return {
+          ok: false,
+          status: 503,
+          error: 'โอนบ้านบางหลังไม่สำเร็จ กรุณาลองใหม่อีกครั้ง',
+        };
+      }
+      const { targetUser, targetName, matchedRows, moo } = resItem;
+      for (const m of [...parseMooList(targetUser.moo), moo]) {
+        if (m) ensurePairsMap.set(`${targetName}::${m}`, { name: targetName, moo: m });
+      }
+
+      if (matchedRows.length === 0) continue;
+      let entry = breakdownMap.get(targetUser.id);
+      if (!entry) {
+        entry = {
+          targetVhvId: targetUser.id,
+          targetVhvName: targetName,
+          houses: new Set(),
+          persons: new Set(),
+        };
+        breakdownMap.set(targetUser.id, entry);
+      }
+      for (const r of matchedRows) {
+        const pid = String(r?.person_id || '');
+        const rMoo = String(r?.moo || moo).trim();
+        const rHouse = String(r?.house || '').trim();
+        if (pid) {
+          movedPersonIds.add(pid);
+          entry.persons.add(pid);
+        }
+        if (rHouse) {
+          const hk = `${rMoo}::${rHouse}`;
+          movedHouseKeys.add(hk);
+          entry.houses.add(hk);
+        }
+      }
+    }
+  }
+
+  if (ensurePairsMap.size > 0) {
+    await syncVhvDataRows({
+      url,
+      headers,
+      toDelete: [],
+      toEnsure: Array.from(ensurePairsMap.values()),
+      activeOtherUsers,
+    });
+  }
+
+  const breakdown = Array.from(breakdownMap.values()).map((b) => ({
+    targetVhvId: b.targetVhvId,
+    targetVhvName: b.targetVhvName,
+    houseCount: b.houses.size,
+    personCount: b.persons.size,
+  }));
+
+  return {
+    ok: true,
+    reassignedPersons: movedPersonIds.size,
+    reassignedHouses: movedHouseKeys.size,
+    breakdown,
+  };
+}
+
+export async function GET(request) {
   try {
     const auth = await requireAdmin();
     if (auth.errorResponse) return auth.errorResponse;
 
     const { url, key } = databaseConfig(true);
     const headers = serviceHeaders(key);
+    const searchParams = request?.url
+      ? new URL(request.url).searchParams
+      : new URLSearchParams();
+    const mode = String(searchParams.get('mode') || '').trim();
 
-    const [vhvUsers, vhvDataRows] = await Promise.all([
+    if (mode === 'houses') {
+      const vhvId = String(searchParams.get('vhvId') || '').trim();
+      let rawName = String(searchParams.get('vhvName') || '').trim();
+      if (vhvId) {
+        const lookup = await fetchSingleVhv({ url, headers, vhvId });
+        if (!lookup.ok) {
+          return authResponse({ ok: false, error: 'โหลดข้อมูล อสม. ไม่สำเร็จ' }, 503);
+        }
+        if (!lookup.row) {
+          return authResponse({ ok: false, error: 'ไม่พบบัญชี อสม. นี้ในระบบ' }, 404);
+        }
+        rawName = String(lookup.row.display_name || '');
+      }
+      if (!rawName) {
+        return authResponse({ ok: false, error: 'กรุณาระบุชื่อหรือรหัส อสม.' }, 400);
+      }
+
+      const candidateNames = Array.from(
+        new Set([rawName, normalizeVhvName(rawName)].filter(Boolean))
+      );
+      const personById = new Map();
+      for (const nameFilter of candidateNames) {
+        const resPop = await fetchPopulationAll({
+          url,
+          headers,
+          select: 'person_id,moo,house,vhv,title,fname,lname,relation',
+          vhvFilter: nameFilter,
+        });
+        if (!resPop.ok) {
+          return authResponse({ ok: false, error: 'โหลดรายชื่อบ้านของ อสม. ไม่สำเร็จ' }, 503);
+        }
+        for (const r of resPop.rows) {
+          if (r?.person_id) personById.set(String(r.person_id), r);
+        }
+      }
+
+      const uniqueRows = Array.from(personById.values());
+      const houses = groupHousesFromPopulation(uniqueRows);
+      return authResponse({
+        ok: true,
+        vhvName: normalizeVhvName(rawName),
+        houses,
+        totalHouses: houses.length,
+        totalPersons: uniqueRows.length,
+      });
+    }
+
+    if (mode === 'sync_check') {
+      const [vhvUsers, vhvDataRows, popRes] = await Promise.all([
+        fetchAllVhvAccounts({ url, headers }),
+        fetchAllVhvData({ url, headers }),
+        fetchPopulationAll({ url, headers, select: 'person_id,vhv,moo,house' }),
+      ]);
+      if (!vhvUsers || !popRes.ok) {
+        return authResponse({ ok: false, error: 'สแกนสุขภาพข้อมูล อสม. ไม่สำเร็จ' }, 503);
+      }
+      const health = analyzeVhvSyncHealth({
+        vhvUsers,
+        vhvDataRows,
+        populationRows: popRes.rows,
+      });
+      const activeVhvs = vhvUsers
+        .filter((u) => u.is_active !== false)
+        .map((u) => ({
+          id: u.id,
+          username: u.username,
+          display_name: u.display_name,
+          moo: u.moo || '',
+        }));
+      return authResponse({
+        ok: true,
+        ...health,
+        activeVhvs,
+      });
+    }
+
+    const [vhvUsers, vhvDataRows, popRes] = await Promise.all([
       fetchAllVhvAccounts({ url, headers }),
       fetchAllVhvData({ url, headers }),
+      fetchPopulationAll({ url, headers, select: 'person_id,vhv,moo,house' }),
     ]);
 
     if (!vhvUsers) {
       return authResponse({ ok: false, error: 'โหลดข้อมูล อสม. ไม่สำเร็จ' }, 503);
     }
+    if (!popRes.ok) {
+      return authResponse({ ok: false, error: 'โหลดยอดบ้านที่ อสม. ดูแลไม่สำเร็จ' }, 503);
+    }
 
-    // Keyset-paginate population so all households are counted accurately beyond 1,000 rows.
     const workloadMap = new Map();
-    let lastPersonId = null;
-    for (let page = 0; page < 40; page += 1) {
-      const params = new URLSearchParams({
-        select: 'person_id,vhv,moo,house',
-        order: 'person_id.asc',
-        limit: '1000',
-      });
-      if (lastPersonId !== null) params.set('person_id', `gt.${lastPersonId}`);
-      const popRes = await fetch(`${url}/rest/v1/population?${params}`, {
-        headers,
-        cache: 'no-store',
-        signal: AbortSignal.timeout(15000),
-      });
-      if (!popRes.ok) {
-        return authResponse({ ok: false, error: 'โหลดยอดบ้านที่ อสม. ดูแลไม่สำเร็จ' }, 503);
+    for (const r of popRes.rows) {
+      const vName = normalizeVhvName(r.vhv);
+      if (!vName || vName === '-' || vName === 'ไม่ระบุ') continue;
+      let entry = workloadMap.get(vName);
+      if (!entry) {
+        entry = { personCount: 0, houses: new Set() };
+        workloadMap.set(vName, entry);
       }
-      const batch = await popRes.json().catch(() => []);
-      if (!Array.isArray(batch) || batch.length === 0) break;
-
-      for (const r of batch) {
-        const vName = normalizeVhvName(r.vhv);
-        if (!vName || vName === '-' || vName === 'ไม่ระบุ') continue;
-        let entry = workloadMap.get(vName);
-        if (!entry) {
-          entry = { personCount: 0, houses: new Set() };
-          workloadMap.set(vName, entry);
-        }
-        entry.personCount += 1;
-        const moo = String(r.moo || '').trim();
-        const house = String(r.house || '').trim();
-        if (house) entry.houses.add(`${moo}::${house}`);
-      }
-
-      const nextId = String(batch[batch.length - 1]?.person_id || '');
-      if (batch.length < 1000 || !nextId || nextId === lastPersonId) break;
-      lastPersonId = nextId;
+      entry.personCount += 1;
+      const moo = String(r.moo || '').trim();
+      const house = String(r.house || '').trim();
+      if (house) entry.houses.add(`${moo}::${house}`);
     }
 
     // Best-effort count of pending cross-village transfer requests referencing a VHV
@@ -555,7 +800,7 @@ export async function POST(request) {
       const targetVhvId = body.targetVhvId ? String(body.targetVhvId).trim() : '';
       const reason = normalizeVhvName(body.reason);
 
-      if (!vhvId || !['transfer_all', 'unassign_only'].includes(transferMode)) {
+      if (!vhvId || !['transfer_all', 'split', 'unassign_only'].includes(transferMode)) {
         return authResponse({ ok: false, error: 'กรุณาระบุ อสม. และวิธีโอนงานให้ถูกต้อง' }, 400);
       }
 
@@ -583,6 +828,7 @@ export async function POST(request) {
       let targetVhvName = null;
       let transferredPersons = 0;
       let transferredHouses = 0;
+      let splitBreakdown = [];
 
       if (transferMode === 'transfer_all') {
         if (!targetVhvId || targetVhvId === vhvId) {
@@ -649,6 +895,22 @@ export async function POST(request) {
           toEnsure: Array.from(transferredMoos).map((moo) => ({ name: targetVhvName, moo })),
           activeOtherUsers,
         });
+      } else if (transferMode === 'split') {
+        const activeVhvsById = new Map(activeOtherUsers.map((u) => [u.id, u]));
+        const splitRes = await executeSplitReassignments({
+          url,
+          headers,
+          sourceNames: [sourceUser.display_name],
+          assignments: body.assignments,
+          activeVhvsById,
+          activeOtherUsers,
+        });
+        if (!splitRes.ok) {
+          return authResponse({ ok: false, error: splitRes.error }, splitRes.status);
+        }
+        transferredPersons = splitRes.reassignedPersons;
+        transferredHouses = splitRes.reassignedHouses;
+        splitBreakdown = splitRes.breakdown;
       }
 
       // Remove outgoing VHV from vhv_data (across all moos currently in vhv_data or sourceUser.moo)
@@ -705,6 +967,9 @@ export async function POST(request) {
         );
       }
 
+      const splitSummaryText = splitBreakdown
+        .map((b) => `${b.targetVhvName} (${b.houseCount} หลัง)`)
+        .join(', ');
       await writeAuditLog({
         url,
         headers,
@@ -715,9 +980,13 @@ export async function POST(request) {
             ? `ถอดถอน อสม. ${sourceUser.display_name} (${sourceUser.username}) และโอนบ้าน ${transferredHouses} หลัง (${transferredPersons} คน) ให้ ${targetVhvName}${
                 reason ? ` • เหตุผล: ${reason}` : ''
               }`
-            : `ถอดถอน อสม. ${sourceUser.display_name} (${sourceUser.username}) โดยยังไม่โอนบ้าน${
-                reason ? ` • เหตุผล: ${reason}` : ''
-              }`,
+            : transferMode === 'split'
+              ? `ถอดถอน อสม. ${sourceUser.display_name} (${sourceUser.username}) และแบ่งโอนบ้าน ${transferredHouses} หลัง (${transferredPersons} คน): ${splitSummaryText}${
+                  reason ? ` • เหตุผล: ${reason}` : ''
+                }`
+              : `ถอดถอน อสม. ${sourceUser.display_name} (${sourceUser.username}) โดยยังไม่โอนบ้าน${
+                  reason ? ` • เหตุผล: ${reason}` : ''
+                }`,
         targetId: sourceUser.id,
       });
 
@@ -726,8 +995,242 @@ export async function POST(request) {
         transferredPersons,
         transferredHouses,
         targetVhvName,
+        splitBreakdown,
         lineUnlinked: true,
         sessionsRevoked: true,
+      });
+    }
+
+    if (action === 'reassign_houses') {
+      const sourceVhvId = body.sourceVhvId ? String(body.sourceVhvId).trim() : '';
+      const rawSourceName = String(body.sourceVhvName || '').trim();
+      const reason = normalizeVhvName(body.reason);
+
+      let sourceNames = [];
+      let sourceLabel = '';
+      if (sourceVhvId) {
+        const srcLookup = await fetchSingleVhv({ url, headers, vhvId: sourceVhvId });
+        if (!srcLookup.ok) {
+          return authResponse({ ok: false, error: 'ตรวจสอบข้อมูล อสม. ต้นทางไม่สำเร็จ' }, 503);
+        }
+        if (!srcLookup.row) {
+          return authResponse({ ok: false, error: 'ไม่พบบัญชี อสม. ต้นทาง' }, 404);
+        }
+        if (srcLookup.row.role !== 'vhv') {
+          return authResponse({ ok: false, error: 'บัญชีนี้ไม่ใช่บทบาท อสม.' }, 400);
+        }
+        sourceNames = [srcLookup.row.display_name];
+        sourceLabel = `${srcLookup.row.display_name} (${srcLookup.row.username})`;
+      } else if (rawSourceName) {
+        sourceNames = [rawSourceName];
+        sourceLabel = rawSourceName;
+      } else {
+        return authResponse({ ok: false, error: 'กรุณาระบุ อสม. ต้นทาง' }, 400);
+      }
+
+      const allVhvs = await fetchAllVhvAccounts({ url, headers });
+      if (!allVhvs) {
+        return authResponse({ ok: false, error: 'โหลดรายชื่อ อสม. ไม่สำเร็จ' }, 503);
+      }
+      const activeUsers = allVhvs.filter((u) => u.is_active !== false);
+      const activeVhvsById = new Map(
+        activeUsers.filter((u) => u.id !== sourceVhvId).map((u) => [u.id, u])
+      );
+
+      const splitRes = await executeSplitReassignments({
+        url,
+        headers,
+        sourceNames,
+        assignments: body.assignments,
+        activeVhvsById,
+        activeOtherUsers: activeUsers,
+      });
+      if (!splitRes.ok) {
+        return authResponse({ ok: false, error: splitRes.error }, splitRes.status);
+      }
+
+      const breakdownText = splitRes.breakdown
+        .map((b) => `${b.targetVhvName} (${b.houseCount} หลัง)`)
+        .join(', ');
+      await writeAuditLog({
+        url,
+        headers,
+        user,
+        action: 'ADMIN_REASSIGN_VHV_HOUSES',
+        details: `แบ่งโอนบ้านจาก ${sourceLabel} จำนวน ${splitRes.reassignedHouses} หลัง (${splitRes.reassignedPersons} คน)${
+          breakdownText ? ` → ${breakdownText}` : ''
+        }${reason ? ` • เหตุผล: ${reason}` : ''}`,
+        targetId: sourceVhvId || sourceLabel,
+      });
+
+      return authResponse({
+        ok: true,
+        reassignedHouses: splitRes.reassignedHouses,
+        reassignedPersons: splitRes.reassignedPersons,
+        breakdown: splitRes.breakdown,
+      });
+    }
+
+    if (action === 'fix_orphan_name') {
+      const clearToUnspecified = Boolean(body.clearToUnspecified);
+      const targetVhvId = body.targetVhvId ? String(body.targetVhvId).trim() : '';
+      const rawInputs = [
+        ...(Array.isArray(body.rawNames) ? body.rawNames : []),
+        body.rawName,
+      ];
+      const namesToFix = Array.from(
+        new Set(rawInputs.map((s) => String(s ?? '')).filter((s) => s.trim()))
+      );
+      if (namesToFix.length === 0) {
+        return authResponse({ ok: false, error: 'กรุณาระบุชื่อ อสม. ตกค้างที่ต้องการแก้ไข' }, 400);
+      }
+
+      let targetName = 'ไม่ระบุ';
+      let targetMoos = [];
+      if (!clearToUnspecified) {
+        if (!targetVhvId) {
+          return authResponse({ ok: false, error: 'กรุณาเลือก อสม. ปลายทาง' }, 400);
+        }
+        const tgtLookup = await fetchSingleVhv({ url, headers, vhvId: targetVhvId });
+        if (!tgtLookup.ok) {
+          return authResponse({ ok: false, error: 'ตรวจสอบข้อมูล อสม. ปลายทางไม่สำเร็จ' }, 503);
+        }
+        const targetUser = tgtLookup.row;
+        if (!targetUser || targetUser.role !== 'vhv' || targetUser.is_active === false) {
+          return authResponse(
+            { ok: false, error: 'อสม. ปลายทางไม่อยู่ในสถานะใช้งาน' },
+            400
+          );
+        }
+        targetName = normalizeVhvName(targetUser.display_name);
+        targetMoos = parseMooList(targetUser.moo);
+      }
+
+      const updatedPersonIds = new Set();
+      const updatedHouseKeys = new Set();
+      const touchedMoos = new Set();
+
+      for (const srcName of namesToFix) {
+        const patchRes = await fetch(
+          `${url}/rest/v1/population?${new URLSearchParams({
+            vhv: `eq.${srcName}`,
+            select: 'person_id,moo,house',
+          })}`,
+          {
+            method: 'PATCH',
+            headers: { ...headers, Prefer: 'return=representation' },
+            body: JSON.stringify({ vhv: targetName }),
+            signal: AbortSignal.timeout(15000),
+          }
+        );
+        if (!patchRes.ok) {
+          return authResponse({ ok: false, error: 'อัปเดตชื่อ อสม. ในฐานข้อมูลบ้านไม่สำเร็จ' }, 503);
+        }
+        const patched = await patchRes.json().catch(() => []);
+        if (Array.isArray(patched)) {
+          for (const row of patched) {
+            if (row?.person_id) updatedPersonIds.add(String(row.person_id));
+            const m = String(row?.moo ?? '').trim();
+            const h = String(row?.house ?? '').trim();
+            if (m) touchedMoos.add(m);
+            if (h) updatedHouseKeys.add(`${m}::${h}`);
+          }
+        }
+      }
+
+      const allVhvs = await fetchAllVhvAccounts({ url, headers });
+      const activeUsers = (allVhvs || []).filter((u) => u.is_active !== false);
+      const currentVhvData = await fetchAllVhvData({ url, headers });
+      const normFixNames = new Set(namesToFix.map((n) => normalizeVhvName(n)));
+
+      const toDelete = [];
+      for (const row of currentVhvData) {
+        const rowName = String(row?.name ?? '');
+        const rowNorm = normalizeVhvName(rowName);
+        const rowMoo = String(row?.moo ?? '').trim();
+        if (!rowMoo) continue;
+        if (namesToFix.includes(rowName) || normFixNames.has(rowNorm)) {
+          toDelete.push({ name: rowName, moo: rowMoo });
+        }
+      }
+
+      const toEnsure = [];
+      if (!clearToUnspecified && targetName) {
+        for (const moo of new Set([...targetMoos, ...touchedMoos])) {
+          if (moo) toEnsure.push({ name: targetName, moo });
+        }
+      }
+
+      await syncVhvDataRows({
+        url,
+        headers,
+        toDelete,
+        toEnsure,
+        activeOtherUsers: activeUsers,
+      });
+
+      await writeAuditLog({
+        url,
+        headers,
+        user,
+        action: 'ADMIN_SYNC_FIX_ORPHAN_VHV',
+        details: `ซิงก์ชื่อตกค้าง "${namesToFix[0]}" → "${targetName}" (${updatedHouseKeys.size} หลัง / ${updatedPersonIds.size} คน)`,
+        targetId: targetVhvId || targetName,
+      });
+
+      return authResponse({
+        ok: true,
+        updatedPersons: updatedPersonIds.size,
+        updatedHouses: updatedHouseKeys.size,
+        targetVhvName: targetName,
+      });
+    }
+
+    if (action === 'cleanup_vhv_data') {
+      const removeRows = Array.isArray(body.removeRows) ? body.removeRows : [];
+      const syncMissingActive = Boolean(body.syncMissingActive);
+
+      const allVhvs = await fetchAllVhvAccounts({ url, headers });
+      if (!allVhvs) {
+        return authResponse({ ok: false, error: 'โหลดรายชื่อ อสม. ไม่สำเร็จ' }, 503);
+      }
+      const activeUsers = allVhvs.filter((u) => u.is_active !== false);
+
+      const toDelete = removeRows
+        .map((r) => ({ name: String(r?.name ?? '').trim(), moo: String(r?.moo ?? '').trim() }))
+        .filter((r) => r.name && r.moo);
+
+      const toEnsure = [];
+      if (syncMissingActive) {
+        for (const u of activeUsers) {
+          const normName = normalizeVhvName(u.display_name);
+          if (!normName) continue;
+          for (const moo of parseMooList(u.moo)) {
+            toEnsure.push({ name: normName, moo });
+          }
+        }
+      }
+
+      const syncRes = await syncVhvDataRows({
+        url,
+        headers,
+        toDelete,
+        toEnsure,
+        activeOtherUsers: activeUsers,
+      });
+
+      await writeAuditLog({
+        url,
+        headers,
+        user,
+        action: 'ADMIN_SYNC_VHV_DATA',
+        details: `ทำความสะอาด Dropdown vhv_data (ลบค้าง ${syncRes.deletedCount} รายการ, เพิ่มขาด ${syncRes.insertedCount} รายการ)`,
+      });
+
+      return authResponse({
+        ok: true,
+        deletedCount: syncRes.deletedCount,
+        insertedCount: syncRes.insertedCount,
       });
     }
 
