@@ -1,6 +1,10 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { calculateAge } from '@/lib/utils';
+import {
+  buildHosxpWorksheetCsv,
+  buildHosxpWorksheetPrintHtml,
+} from '@/lib/hosxp-export-utils.mjs';
 import MergeNewPersonModal from './survey/MergeNewPersonModal';
 import ModalShell from './survey/ModalShell';
 
@@ -172,6 +176,25 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
       );
     });
   }, [data, category, moo, vhv, search]);
+
+  const filteredReadyPeople = useMemo(() => {
+    const list = data?.rows || [];
+    const q = search.trim().toLowerCase();
+    return list.filter((r) => {
+      if (r.category !== 'ready_for_hosxp') return false;
+      if (moo && r.moo !== moo) return false;
+      if (vhv && r.vhv !== vhv) return false;
+      if (!q) return true;
+      return (
+        r.fullname.toLowerCase().includes(q) ||
+        String(r.cid || '').includes(q) ||
+        String(r.house || '').toLowerCase().includes(q) ||
+        String(r.person_id || '').toLowerCase().includes(q)
+      );
+    });
+  }, [data, moo, vhv, search]);
+
+  const worksheetTotalCount = filteredHouses.length + filteredReadyPeople.length;
 
   const activeItemsLength =
     category === 'new_houses' ? filteredHouses.length : filteredRows.length;
@@ -416,6 +439,62 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
     } catch {
       // Fallback
     }
+  };
+
+  const copyHouseCoords = async (houseKey, lat, lng) => {
+    const nLat = Number(lat);
+    const nLng = Number(lng);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return;
+    const text = `${nLat.toFixed(6)}, ${nLng.toFixed(6)}`;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setCopiedId(`gps:${houseKey}`);
+        setTimeout(() => setCopiedId(''), 2000);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    if (typeof window !== 'undefined') {
+      window.prompt('คัดลอกพิกัดชั่วคราว (Lat, Lng):', text);
+    }
+  };
+
+  const exportHosxpWorksheetCsv = () => {
+    if (!worksheetTotalCount) return;
+    const csvContent = buildHosxpWorksheetCsv({
+      newHouses: filteredHouses,
+      readyPeople: filteredReadyPeople,
+    });
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `hosxp-registration-worksheet-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const printHosxpWorksheet = () => {
+    if (!worksheetTotalCount) return;
+    const w = window.open('', '_blank');
+    if (!w) {
+      window.alert('กรุณาอนุญาตให้เปิดหน้าต่างใหม่เพื่อพิมพ์ใบงาน');
+      return;
+    }
+    w.opener = null;
+    const html = buildHosxpWorksheetPrintHtml({
+      newHouses: filteredHouses,
+      readyPeople: filteredReadyPeople,
+      moo,
+      vhv,
+      generatedAt: new Date(),
+    });
+    const d = w.document;
+    d.open();
+    d.write(html);
+    d.close();
   };
 
   const exportCsv = () => {
@@ -663,13 +742,35 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
             </p>
           </div>
           <div className="d-flex gap-2 flex-wrap">
+            {(user?.role !== 'vhv' || counts.new_houses > 0 || counts.ready_for_hosxp > 0) && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-success rounded-pill px-3 fw-bold"
+                  disabled={busy || !worksheetTotalCount}
+                  onClick={exportHosxpWorksheetCsv}
+                  title="ส่งออกใบงานรวมทั้งบ้านใหม่และรายชื่อพร้อมขึ้นทะเบียน HOSxP เป็นไฟล์ CSV"
+                >
+                  📋 ใบงานขึ้นทะเบียน HOSxP (CSV) ({filteredHouses.length} บ้าน / {filteredReadyPeople.length} คน)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-dark rounded-pill px-3 fw-bold"
+                  disabled={busy || !worksheetTotalCount}
+                  onClick={printHosxpWorksheet}
+                  title="พิมพ์ใบงานรวมบ้านใหม่และรายชื่อพร้อมขึ้นทะเบียน HOSxP (A4)"
+                >
+                  🖨️ พิมพ์ใบงาน HOSxP (A4)
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="btn btn-sm btn-outline-success rounded-pill px-3 fw-bold"
               disabled={busy || !activeItemsLength}
               onClick={exportCsv}
             >
-              📥 ส่งออก Excel / CSV ({activeItemsLength})
+              📥 ส่งออกเฉพาะแท็บนี้ ({activeItemsLength})
             </button>
             <button
               type="button"
@@ -677,7 +778,7 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
               disabled={busy || !activeItemsLength}
               onClick={printSheet}
             >
-              🖨️ พิมพ์ใบงาน ({activeItemsLength})
+              🖨️ พิมพ์เฉพาะแท็บนี้ ({activeItemsLength})
             </button>
             <button
               type="button"
@@ -885,16 +986,40 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
                             {h.has_gps ? (
                               <div>
                                 <span className="badge bg-success-subtle text-success border border-success-subtle">
-                                  📍 มีพิกัดบนเว็บแล้ว
+                                  📍 พิกัดชั่วคราว
                                 </span>
-                                <div className="small text-muted mt-1" style={{ fontSize: '.74rem' }}>
+                                <div className="small text-dark fw-semibold mt-1" style={{ fontSize: '.76rem' }}>
                                   {h.latitude.toFixed(6)}, {h.longitude.toFixed(6)}
+                                </div>
+                                <div className="d-flex gap-1 mt-1 flex-wrap">
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-outline-success py-0 px-2 rounded-pill"
+                                    style={{ fontSize: '.72rem' }}
+                                    onClick={() => copyHouseCoords(h.key, h.latitude, h.longitude)}
+                                  >
+                                    {copiedId === `gps:${h.key}` ? '✓ คัดลอกแล้ว' : '📋 คัดลอกพิกัด'}
+                                  </button>
+                                  <a
+                                    href={`https://www.google.com/maps?q=${h.latitude},${h.longitude}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="btn btn-sm btn-outline-primary py-0 px-2 rounded-pill"
+                                    style={{ fontSize: '.72rem' }}
+                                  >
+                                    🗺️ แผนที่
+                                  </a>
                                 </div>
                               </div>
                             ) : (
-                              <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
-                                ⚠️ ยังไม่มีพิกัด
-                              </span>
+                              <div>
+                                <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle">
+                                  📍 ยังไม่มีพิกัด
+                                </span>
+                                <div className="text-muted mt-1" style={{ fontSize: '.72rem' }}>
+                                  กด &ldquo;เปิดดูบ้านนี้&rdquo; เพื่อปักพิกัดชั่วคราวได้ทันที
+                                </div>
+                              </div>
                             )}
                           </td>
                           <td className="text-end">

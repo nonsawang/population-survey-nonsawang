@@ -1369,6 +1369,159 @@ export async function POST(request) {
       return authResponse({ ok: true, deletedPersonId: personId });
     }
 
+    if (action === 'save_temp_house_gps') {
+      if (isReadOnly()) return readOnlyResponse();
+      if (!['admin', 'staff', 'vhv'].includes(user.role)) {
+        return authResponse({ ok: false, error: 'ไม่มีสิทธิ์บันทึกพิกัด' }, 403);
+      }
+
+      const targetMoo = String(body.moo ?? '').trim();
+      const targetHouse = String(body.house ?? '').trim();
+      const hasRawLat = body.latitude !== null && body.latitude !== undefined && body.latitude !== '';
+      const hasRawLng = body.longitude !== null && body.longitude !== undefined && body.longitude !== '';
+      const hasRawAcc = body.accuracy !== null && body.accuracy !== undefined && body.accuracy !== '';
+      const rawLat = hasRawLat ? Number(body.latitude) : NaN;
+      const rawLng = hasRawLng ? Number(body.longitude) : NaN;
+      const accuracy = hasRawAcc ? Number(body.accuracy) : NaN;
+
+      if (!targetMoo || !targetHouse || targetHouse === '-') {
+        return authResponse({ ok: false, error: 'กรุณาระบุหมู่และบ้านเลขที่ให้ถูกต้อง' }, 400);
+      }
+      if (user.role === 'vhv') {
+        const allowedMoos = String(user.moo || '')
+          .split(',')
+          .map((m) => m.trim())
+          .filter(Boolean);
+        if (!allowedMoos.includes(targetMoo)) {
+          return authResponse({ ok: false, error: 'ไม่มีสิทธิ์เข้าถึงหมู่ ' + targetMoo }, 403);
+        }
+      }
+      if (
+        !Number.isFinite(rawLat) ||
+        !Number.isFinite(rawLng) ||
+        !Number.isFinite(accuracy) ||
+        rawLat < -90 ||
+        rawLat > 90 ||
+        rawLng < -180 ||
+        rawLng > 180 ||
+        (rawLat === 0 && rawLng === 0) ||
+        accuracy < 0 ||
+        accuracy > 100
+      ) {
+        return authResponse(
+          { ok: false, error: 'ค่าพิกัดหรือความคลาดเคลื่อนไม่ถูกต้อง (ต้องคลาดเคลื่อนไม่เกิน 100 เมตร)' },
+          400
+        );
+      }
+
+      const latitude = Math.round(rawLat * 1e7) / 1e7;
+      const longitude = Math.round(rawLng * 1e7) / 1e7;
+
+      // Never bypass HOSxP GPS queue if the house already exists in HOSxP house_gps_snapshot
+      const batchRes = await fetch(
+        `${url}/rest/v1/house_gps_batches?${new URLSearchParams({
+          completed_at: 'not.is.null',
+          select: 'id',
+          order: 'captured_at.desc',
+          limit: '1',
+        })}`,
+        { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) }
+      ).catch(() => null);
+      if (batchRes?.ok) {
+        const batches = await batchRes.json().catch(() => []);
+        const latestBatchId = batches?.[0]?.id;
+        if (latestBatchId) {
+          const snapRes = await fetch(
+            `${url}/rest/v1/house_gps_snapshot?${new URLSearchParams({
+              batch_id: `eq.${latestBatchId}`,
+              moo: `eq.${targetMoo}`,
+              address: `eq.${targetHouse}`,
+              select: 'house_id',
+              limit: '1',
+            })}`,
+            { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) }
+          ).catch(() => null);
+          if (snapRes?.ok) {
+            const snapRows = await snapRes.json().catch(() => []);
+            if (Array.isArray(snapRows) && snapRows.length > 0) {
+              return authResponse(
+                {
+                  ok: false,
+                  code: 'HOUSE_IN_HOSXP',
+                  error: 'บ้านนี้มีอยู่ในฐาน HOSxP แล้ว กรุณาใช้ระบบปักพิกัดปกติ',
+                },
+                409
+              );
+            }
+          }
+        }
+      }
+
+      const existsRes = await fetch(
+        `${url}/rest/v1/population?${new URLSearchParams({
+          moo: `eq.${targetMoo}`,
+          house: `eq.${targetHouse}`,
+          select: 'person_id',
+          limit: '1',
+        })}`,
+        { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) }
+      );
+      if (!existsRes.ok) {
+        return authResponse({ ok: false, error: 'ตรวจสอบข้อมูลบ้านในระบบไม่สำเร็จ' }, 503);
+      }
+      const existingRows = await existsRes.json().catch(() => []);
+      if (!Array.isArray(existingRows) || existingRows.length === 0) {
+        return authResponse(
+          { ok: false, error: 'ไม่พบบ้านเลขที่นี้ในฐานสำรวจ กรุณาเพิ่มสมาชิกก่อนปักพิกัด' },
+          404
+        );
+      }
+
+      const patchRes = await fetch(
+        `${url}/rest/v1/population?${new URLSearchParams({
+          moo: `eq.${targetMoo}`,
+          house: `eq.${targetHouse}`,
+          select: 'person_id',
+        })}`,
+        {
+          method: 'PATCH',
+          headers: { ...headers, Prefer: 'return=representation' },
+          body: JSON.stringify({ latitude, longitude }),
+          signal: AbortSignal.timeout(15000),
+        }
+      );
+      if (!patchRes.ok) {
+        return authResponse({ ok: false, error: 'บันทึกพิกัดชั่วคราวไม่สำเร็จ กรุณาลองใหม่' }, 503);
+      }
+      const patched = await patchRes.json().catch(() => []);
+      const updatedCount = Array.isArray(patched) ? patched.length : existingRows.length;
+
+      await fetch(`${url}/rest/v1/activity_logs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          user_id: user.userId || null,
+          username: user.username || user.displayName || 'vhv',
+          action: 'TEMP_HOUSE_GPS',
+          details: `ปักพิกัดชั่วคราวบ้านใหม่ ม.${targetMoo} บ้านเลขที่ ${targetHouse} (${latitude}, ${longitude} ±${Math.round(
+            accuracy
+          )} ม.) • อัปเดต ${updatedCount} คน`,
+          target_id: `${targetMoo}:${targetHouse}`,
+        }),
+      }).catch(() => {});
+
+      return authResponse({
+        ok: true,
+        mode: 'temp_new_house_gps',
+        moo: targetMoo,
+        house: targetHouse,
+        latitude,
+        longitude,
+        accuracy: Math.round(accuracy * 10) / 10,
+        updatedCount,
+      });
+    }
+
     return authResponse({ error: 'INVALID_ACTION' }, 400);
   } catch {
     return authResponse({ error: 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่' }, 503);
