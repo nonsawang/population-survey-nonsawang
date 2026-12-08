@@ -386,7 +386,7 @@ export default function AdminPage() {
         )}
 
         {/* Logs Tab */}
-        {tab === 'logs' && <ActivityLogPanel />}
+        {tab === 'logs' && <ActivityLogPanel users={users} />}
 
         {/* Password Tab */}
         {tab === 'password' && (
