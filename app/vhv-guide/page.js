@@ -2,124 +2,129 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import TopBar from '@/components/TopBar';
+import {
+  GUIDE_CHAPTERS,
+  GUIDE_FAQS,
+  FONT_SCALES,
+  clampFontScaleLevel,
+  resolveChapterIndex,
+  buildChapterShareUrl,
+} from '@/lib/vhv-guide-data.mjs';
 
-const SCENES = [
-  {
-    id: 1,
-    badge: 'บทที่ 1 / 6',
-    title: 'เข้าใช้งานผ่าน LINE LIFF & ผูกบัญชีครั้งแรก',
-    durationSec: 16,
-    audioSrc: '/audio/guide/scene-1.mp3',
-    voiceText:
-      'บทที่หนึ่ง การเข้าสู่ระบบผ่านไลน์ลิฟค่ะ สำหรับพี่น้อง ออ-สอ-มอ เมื่อเปิดลิงก์ในกลุ่มไลน์แล้ว ให้กดปุ่ม เข้าสู่ระบบด้วยไลน์ หากเป็นการใช้งานครั้งแรก ให้กดเลือก ออ-สอ-มอ และกรอกเลขบัตรประชาชนสิบสามหลัก แล้วกดปุ่ม ยืนยันและผูกบัญชีไลน์ ครั้งต่อไปจะสามารถกดเข้าใช้งานได้ทันทีค่ะ',
-    displayText:
-      'บทที่ 1 การเข้าสู่ระบบผ่าน LINE LIFF: สำหรับพี่น้อง อสม. เมื่อเปิดลิงก์ในกลุ่ม LINE แล้ว ให้กดปุ่ม "เข้าสู่ระบบด้วย LINE" หากเป็นการใช้งานครั้งแรก ให้เลือก "อสม." แล้วกรอกเลขบัตรประชาชน 13 หลัก จากนั้นกดปุ่ม "ยืนยันและผูกบัญชี LINE" ครั้งต่อไปเมื่อกดเข้าผ่าน LINE ระบบจะเข้าใช้งานได้ทันทีโดยไม่ต้องกรอกรหัสอีกค่ะ',
-    steps: [
-      'กดลิงก์ระบบสุขภาพโนนสว่างจากในแชท LINE หรือเมนูกลุ่ม อสม.',
-      'กดปุ่มสีเขียว "เข้าสู่ระบบด้วย LINE"',
-      'เฉพาะครั้งแรก: เลือกปุ่ม "อสม." → กรอกเลขบัตรประชาชน 13 หลัก → กด "ยืนยันและผูกบัญชี LINE"',
-      'ครั้งต่อไปที่เปิดผ่าน LINE ระบบจะจำบัญชีและพาเข้าหน้าบ้านของฉันอัตโนมัติ',
-    ],
-    tip: 'เลขบัตร 13 หลักใช้เฉพาะตอนผูกบัญชีครั้งแรกเท่านั้น ห้ามใช้บัญชี LINE ร่วมกับผู้อื่น',
-    mockup: 'login',
-  },
-  {
-    id: 2,
-    badge: 'บทที่ 2 / 6',
-    title: 'หน้า "บ้านที่ฉันรับผิดชอบ" เลือกบ้านลงสำรวจ',
-    durationSec: 14,
-    audioSrc: '/audio/guide/scene-2.mp3',
-    voiceText:
-      'บทที่สอง หน้าบ้านที่ฉันรับผิดชอบค่ะ เมื่อ ออ-สอ-มอ เข้าสู่ระบบแล้ว จะเห็นรายชื่อบ้านในความรับผิดชอบทั้งหมด สามารถกดดูงานที่ยังไม่ครบ แล้วแตะเลือกบ้านเลขที่ที่ต้องการ เพื่อเปิดดูรายชื่อคนในบ้านได้ทันทีค่ะ',
-    displayText:
-      'บทที่ 2 หน้าบ้านที่ฉันรับผิดชอบ: เมื่อ อสม. เข้าสู่ระบบแล้ว จะเห็นรายชื่อบ้านในความรับผิดชอบทั้งหมด สามารถกดเลือกดู "งานที่ยังไม่ครบ" แล้วแตะเลือกบ้านเลขที่ที่ต้องการ เพื่อเปิดดูรายชื่อสมาชิกในบ้านได้ทันทีค่ะ',
-    steps: [
-      'หลังล็อกอิน ระบบจะเปิดหน้า "บ้านที่ฉันรับผิดชอบ" อัตโนมัติ',
-      'ดูยอดสรุป: บ้านที่รับผิดชอบทั้งหมด / สำรวจครบแล้ว / ยังไม่ครบ',
-      'แตะที่การ์ดบ้านเลขที่ที่ต้องการ เพื่อเปิดรายชื่อสมาชิกในครัวเรือน',
-    ],
-    tip: 'สามารถกดเมนู "บ้านของฉัน" บนแถบเมนูด้านบนเพื่อกลับมาหน้านี้ได้ตลอดเวลา',
-    mockup: 'my-houses',
-  },
-  {
-    id: 3,
-    badge: 'บทที่ 3 / 6',
-    title: 'ปักหมุดพิกัดหลังคาบ้าน (GPS) หน้าบ้านจริง',
-    durationSec: 13,
-    audioSrc: '/audio/guide/scene-3.mp3',
-    voiceText:
-      'บทที่สาม การปักหมุดพิกัดหลังคาบ้านด้วยจีพีเอสค่ะ ให้ ออ-สอ-มอ ยืนอยู่บริเวณหน้าบ้านจริง แล้วกดปุ่ม บันทึกพิกัดบ้านเข้าคิวฮอสเอ็กซ์พี หากมือถือถาม ให้กดอนุญาตให้เข้าถึงตำแหน่ง พิกัดจะถูกส่งเข้าคิวให้เจ้าหน้าที่ตรวจสอบต่อไปค่ะ',
-    displayText:
-      'บทที่ 3 การปักหมุดพิกัดหลังคาบ้าน (GPS): ให้ อสม. ยืนอยู่บริเวณหน้าบ้านจริงที่กำลังสำรวจ แล้วกดปุ่ม "บันทึกพิกัดบ้าน / เข้าคิว HOSxP" หากมือถือถามสิทธิ์ ให้กด "อนุญาต" เพื่อให้ระบบจับพิกัดดาวเทียมและส่งเข้าคิวให้เจ้าหน้าที่ตรวจสอบต่อไปค่ะ',
-    steps: [
-      'ยืนอยู่บริเวณบ้านที่กำลังสำรวจ แล้วเปิดข้อมูลบ้านหลังนั้น',
-      'กดปุ่มสีฟ้า "📍 บันทึกพิกัดบ้าน / เข้าคิว HOSxP" ในกล่องหัวข้อบ้าน',
-      'กด "อนุญาต (Allow)" ให้เบราว์เซอร์/LINE เข้าถึงตำแหน่ง GPS',
-    ],
-    tip: 'ควรยืนกลางแจ้งหรือหน้าชายคาบ้านเพื่อให้สัญญาณ GPS แม่นยำไม่คลาดเคลื่อน',
-    mockup: 'gps',
-  },
-  {
-    id: 4,
-    badge: 'บทที่ 4 / 6',
-    title: 'บันทึกโรคประจำตัว (เลือกหลายโรคได้) & สถานะ Type 1–4',
-    durationSec: 18,
-    audioSrc: '/audio/guide/scene-4.mp3',
-    voiceText:
-      'บทที่สี่ การบันทึกโรคประจำตัวและประเภทอยู่อาศัยค่ะ ในการ์ดของแต่ละคน ออ-สอ-มอ สามารถกดเลือกโรคประจำตัวได้หลายโรคพร้อมกัน หรือพิมพ์ระบุเพิ่มได้ จากนั้นเลือกประเภทอยู่อาศัย ไทป์หนึ่งถึงสี่ และสถานะจำหน่าย แล้วกดปุ่มสีน้ำเงินเพื่อบันทึกค่ะ',
-    displayText:
-      'บทที่ 4 การบันทึกโรคประจำตัวและประเภทอยู่อาศัย: ในการ์ดของแต่ละคน อสม. สามารถกดเลือกโรคประจำตัวได้หลายโรคพร้อมกัน (โรคไขว้) หรือพิมพ์ระบุเพิ่มได้ จากนั้นเลือกประเภทอยู่อาศัย (Type 1–4) และสถานะจำหน่าย แล้วกดปุ่มสีน้ำเงิน "บันทึกประเภทอยู่อาศัยและสถานะจำหน่าย" ค่ะ',
-    steps: [
-      'เลือก "สถานะในบ้าน" (เช่น เจ้าบ้าน, ผู้อาศัย, บุตร/หลาน)',
-      'กดปุ่ม "โรคประจำตัว" → ติ๊กเลือกได้หลายโรคพร้อมกัน (โรคไขว้) หรือพิมพ์ระบุโรคอื่นๆ → กดบันทึกโรค',
-      'เลือก "ประเภทอยู่อาศัย" (Type 1 มีชื่ออยู่จริง / Type 2 มีชื่อไม่อยู่ / Type 3 มาอาศัยไม่มีชื่อในทะเบียน / Type 4 มีชื่อนอกเขตและไม่ได้อยู่ในเขต)',
-      'เลือก "สถานะจำหน่าย" (ปกติเลือก 9 = ไม่จำหน่าย) แล้วกดปุ่มสีน้ำเงินเพื่อบันทึก',
-    ],
-    tip: 'หากผู้ป่วยไม่มีโรคประจำตัว ให้ติ๊ก "ปกติ (ไม่มีโรค)" ระบบจะล้างรายการโรคอื่นให้อัตโนมัติ',
-    mockup: 'chronic-type',
-  },
-  {
-    id: 5,
-    badge: 'บทที่ 5 / 6',
-    title: 'การย้ายบ้านในหมู่ & คิวยืนยันย้ายข้ามหมู่',
-    durationSec: 17,
-    audioSrc: '/audio/guide/scene-5.mp3',
-    voiceText:
-      'บทที่ห้า การย้ายบ้านในทะเบียนสำรวจค่ะ หากคนในบ้านย้ายที่อยู่ ให้กดปุ่ม ย้ายบ้านในทะเบียนสำรวจ แล้วเลือกหมู่และบ้านเลขที่ใหม่ ถ้าย้ายในหมู่เดิมจะย้ายทันที แต่ถ้าย้ายข้ามหมู่ ระบบจะส่งเข้าคิว เพื่อให้ ออ-สอ-มอ หมู่ปลายทาง หรือเจ้าหน้าที่กดยืนยันรับเข้าบ้านค่ะ',
-    displayText:
-      'บทที่ 5 การย้ายบ้านในทะเบียนสำรวจ: หากคนในบ้านย้ายที่อยู่ ให้กดปุ่ม "ย้ายบ้านในทะเบียนสำรวจ" แล้วเลือกหมู่และบ้านเลขที่ใหม่ที่มีอยู่ในระบบ ถ้าย้ายในหมู่เดิมจะย้ายทันที แต่ถ้าย้ายข้ามหมู่ ระบบจะส่งเข้าคิว "⏳ รอยืนยันย้ายเข้า" เพื่อให้ อสม. หมู่ปลายทาง หรือเจ้าหน้าที่กดยืนยันรับเข้าบ้านค่ะ',
-    steps: [
-      'กดปุ่ม "🚚 ย้ายบ้านในทะเบียนสำรวจ (ในหมู่ / ข้ามหมู่)" บนการ์ดของบุคคลนั้น',
-      'เลือกหมู่ที่ย้ายไป และระบุบ้านเลขที่ปลายทาง (ต้องเป็นบ้านที่มีอยู่ในระบบแล้ว)',
-      'ย้ายในหมู่ตัวเอง = ย้ายทันที | ย้ายข้ามหมู่ = ขึ้นป้าย "⏳ รอยืนยันย้ายเข้า"',
-      'อสม. หมู่ปลายทางจะเห็นกล่องแจ้งเตือนสีเหลืองด้านบนสุด กดปุ่ม "✓ ยืนยันรับเข้าบ้าน" ได้เลย',
-    ],
-    tip: 'การย้ายนี้เป็นการย้ายในทะเบียนสำรวจของระบบ เพื่อให้อสม.หมู่ปลายทางดูแลต่อ',
-    mockup: 'transfer',
-  },
-  {
-    id: 6,
-    badge: 'บทที่ 6 / 6',
-    title: 'แผนที่สุขภาพหลังคาบ้าน 3 สี',
-    durationSec: 16,
-    audioSrc: null, // Old recording describes screening, not this map chapter.
-    voiceText:
-      'บทที่หก แผนที่สุขภาพหลังคาบ้านค่ะ เปิดเมนูแผนที่ แล้วเลือกโหมดสถานะงานสำรวจ สีเขียวหมายถึงครบ สีส้มหมายถึงรอเคพีไอ สีแดงหมายถึงยังไม่สำรวจ ซูมเข้าแล้วแตะหมุดบ้านเพื่อดูรายละเอียดและเปิดหน้าสำรวจค่ะ ตรวจคำอธิบายสีทุกครั้ง เพราะโหมดโรคใช้สีต่างกันนะคะ',
-    displayText:
-      'แผนที่สถานะงาน: 🟢 เขียว = ครบ, 🟠 ส้ม = รอ KPI, 🔴 แดง = ยังไม่สำรวจ แตะหมุดเพื่อดูรายละเอียดและเปิดหน้าสำรวจ สีในโหมดโรคมีความหมายต่างกัน',
-    steps: [
-      'เปิดแผนที่ เลือกหมู่บ้านและโหมดสถานะงานสำรวจ',
-      'อ่านคำอธิบายสี: เขียวครบ / ส้มรอ KPI / แดงยังไม่สำรวจ',
-      'ซูมเข้า แตะหมุดบ้าน แล้วเปิดหน้าสำรวจเพื่อทำงานต่อ',
-    ],
-    tip: 'ตรวจชื่อโหมดและคำอธิบายสีก่อนใช้ติดตามงาน',
-    mockup: 'health-map',
-  },
-];
+const FONT_STORAGE_KEY = 'vhv_guide_font_scale';
 
-function PhoneMockupScreen({ type, tick }) {
+function TargetButton({
+  targetId,
+  practiceMode,
+  activeTargetId,
+  completedTargets,
+  onPracticeTap,
+  pulse,
+  videoPulse = false,
+  className = '',
+  style = {},
+  children,
+}) {
+  const isTarget = practiceMode && activeTargetId === targetId;
+  const isDone = practiceMode && completedTargets?.has(targetId);
+
+  const combinedStyle = {
+    position: 'relative',
+    transition: 'all .25s ease',
+    ...style,
+    ...(isTarget
+      ? {
+          outline: '3px solid #f59e0b',
+          outlineOffset: 2,
+          boxShadow: pulse
+            ? '0 0 0 6px rgba(245, 158, 11, 0.42)'
+            : '0 0 0 2px rgba(245, 158, 11, 0.25)',
+          transform: pulse ? 'scale(1.02)' : 'scale(1)',
+        }
+      : !practiceMode && videoPulse
+        ? {
+            boxShadow: pulse ? '0 0 0 4px rgba(37, 99, 235, 0.35)' : 'none',
+          }
+        : {}),
+  };
+
+  if (!practiceMode) {
+    return (
+      <div className={className} style={combinedStyle}>
+        {children}
+        {videoPulse && (
+          <span
+            className="badge bg-warning text-dark position-absolute"
+            style={{ top: -8, right: 6, fontSize: '.6rem', pointerEvents: 'none' }}
+          >
+            ตัวอย่างปุ่ม
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onPracticeTap?.(targetId)}
+      className={className}
+      style={{
+        border: style.border ?? 'none',
+        cursor: 'pointer',
+        textAlign: style.textAlign || 'center',
+        ...combinedStyle,
+      }}
+    >
+      {children}
+      {isTarget && (
+        <span
+          className="badge bg-warning text-dark position-absolute shadow-sm"
+          style={{
+            top: -11,
+            right: 4,
+            fontSize: '.62rem',
+            zIndex: 5,
+            pointerEvents: 'none',
+          }}
+        >
+          👆 แตะตรงนี้
+        </span>
+      )}
+      {isDone && !isTarget && (
+        <span
+          className="badge bg-success position-absolute"
+          style={{
+            top: -8,
+            right: 4,
+            fontSize: '.58rem',
+            zIndex: 4,
+            pointerEvents: 'none',
+          }}
+        >
+          ✓
+        </span>
+      )}
+    </button>
+  );
+}
+
+function PhoneMockupScreen({
+  type,
+  tick,
+  practiceMode,
+  activeTargetId,
+  completedTargets,
+  onPracticeTap,
+}) {
   const pulse = tick % 2 === 0;
-  if (type === 'health-map') return <div className="p-4"><h3 className="h6">แผนที่สถานะงาน</h3><p>🏠 🟢 ครบ</p><p>🏠 🟠 รอ KPI</p><p>🏠 🔴 ยังไม่สำรวจ</p><small>แตะหมุดเพื่อเปิดรายละเอียดบ้าน</small></div>;
+  const tapProps = {
+    practiceMode,
+    activeTargetId,
+    completedTargets,
+    onPracticeTap,
+    pulse,
+  };
 
   if (type === 'login') {
     return (
@@ -127,149 +132,163 @@ function PhoneMockupScreen({ type, tick }) {
         <div className="text-center mb-2">
           <div
             className="mx-auto rounded-circle d-flex align-items-center justify-content-center text-white mb-1"
-            style={{ width: 42, height: 42, background: '#1e40af' }}
+            style={{ width: 40, height: 40, background: '#1e40af' }}
           >
             <i className="fa-solid fa-hospital" />
           </div>
           <div className="fw-bold small">ระบบสุขภาพโนนสว่าง</div>
-          <div className="text-muted" style={{ fontSize: '.7rem' }}>
+          <div className="text-muted" style={{ fontSize: '.68rem' }}>
             เปิดผ่าน LINE LIFF
           </div>
         </div>
 
-        <div
-          className="p-2 rounded-3 text-white fw-bold text-center mb-2 position-relative"
-          style={{
-            background: '#00B900',
-            fontSize: '.82rem',
-            boxShadow: pulse ? '0 0 0 4px rgba(0,185,0,0.35)' : 'none',
-            transition: 'all .3s',
-          }}
+        <TargetButton
+          {...tapProps}
+          targetId="line-btn"
+          videoPulse={pulse}
+          className="p-2 rounded-3 text-white fw-bold text-center mb-2 w-100"
+          style={{ background: '#00B900', fontSize: '.8rem' }}
         >
           <i className="fa-brands fa-line me-1" /> 1. กดเข้าสู่ระบบด้วย LINE
-          <span
-            className="badge bg-warning text-dark position-absolute"
-            style={{ top: -8, right: 8, fontSize: '.62rem' }}
-          >
-            แตะตรงนี้
-          </span>
-        </div>
+        </TargetButton>
 
-        <div className="border rounded-3 p-2 bg-light mb-2" style={{ fontSize: '.75rem' }}>
+        <div className="border rounded-3 p-2 bg-white" style={{ fontSize: '.74rem' }}>
           <div className="d-flex align-items-center gap-2 mb-2">
             <div
               className="rounded-circle bg-success text-white d-flex align-items-center justify-content-center fw-bold"
-              style={{ width: 28, height: 28, fontSize: '.7rem' }}
+              style={{ width: 26, height: 26, fontSize: '.65rem' }}
             >
               อสม
             </div>
-            <div>
+            <div className="text-start">
               <div className="fw-bold">อสม.สมศรี (LINE)</div>
-              <div className="text-muted" style={{ fontSize: '.65rem' }}>
-                ยืนยันบัญชีเพื่อผูก LINE ครั้งแรก
+              <div className="text-muted" style={{ fontSize: '.63rem' }}>
+                ผูกบัญชีครั้งแรกด้วยเลขบัตร 13 หลัก
               </div>
             </div>
           </div>
 
           <div className="d-flex gap-1 mb-2">
-            <div className="btn btn-sm btn-primary flex-fill py-1" style={{ fontSize: '.72rem' }}>
+            <TargetButton
+              {...tapProps}
+              targetId="vhv-role"
+              className="btn btn-sm btn-primary flex-fill py-1 fw-bold"
+              style={{ fontSize: '.7rem' }}
+            >
               ✓ อสม.
-            </div>
-            <div className="btn btn-sm btn-outline-secondary flex-fill py-1" style={{ fontSize: '.72rem' }}>
+            </TargetButton>
+            <div className="btn btn-sm btn-outline-secondary flex-fill py-1" style={{ fontSize: '.7rem' }}>
               เจ้าหน้าที่
             </div>
           </div>
 
-          <div className="mb-2">
-            <div className="text-muted mb-1" style={{ fontSize: '.68rem' }}>
-              2. กรอกเลขบัตรประชาชน 13 หลัก
+          <div className="mb-2 text-start">
+            <div className="text-muted mb-1" style={{ fontSize: '.65rem' }}>
+              เลขบัตรประชาชน 13 หลัก
             </div>
-            <div className="form-control form-control-sm bg-white fw-bold text-primary" style={{ letterSpacing: 2 }}>
+            <div className="form-control form-control-sm bg-light fw-bold text-primary" style={{ letterSpacing: 1.5 }}>
               1459900XXXXXX
             </div>
           </div>
 
-          <div
+          <TargetButton
+            {...tapProps}
+            targetId="bind-btn"
+            videoPulse={!pulse}
             className="btn btn-sm btn-primary w-100 fw-bold"
-            style={{
-              fontSize: '.76rem',
-              boxShadow: !pulse ? '0 0 0 4px rgba(37,99,235,0.35)' : 'none',
-              transition: 'all .3s',
-            }}
+            style={{ fontSize: '.74rem' }}
           >
-            3. ยืนยันและผูกบัญชี LINE
-          </div>
+            ยืนยันและผูกบัญชี LINE
+          </TargetButton>
         </div>
       </div>
     );
   }
 
-  if (type === 'my-houses') {
+  if (type === 'bottom-nav') {
     return (
-      <div className="p-3" style={{ fontSize: '.78rem' }}>
-        <div className="fw-bold text-primary mb-1">
-          <i className="fa-solid fa-house me-1" /> บ้านที่ฉันรับผิดชอบ
-        </div>
-        <div className="text-muted mb-2" style={{ fontSize: '.68rem' }}>
-          อสม.สมศรี • หมู่ 1 บ้านโนนสว่าง
-        </div>
-
-        <div className="row g-1 mb-2 text-center">
-          <div className="col-4">
-            <div className="p-2 rounded-3 border bg-white">
-              <div className="fw-bold text-primary">15</div>
-              <div style={{ fontSize: '.63rem' }}>บ้านทั้งหมด</div>
-            </div>
-          </div>
-          <div className="col-4">
-            <div className="p-2 rounded-3 border" style={{ background: '#ecfdf5' }}>
-              <div className="fw-bold text-success">12</div>
-              <div style={{ fontSize: '.63rem' }}>สำรวจครบ</div>
-            </div>
-          </div>
-          <div className="col-4">
-            <div
-              className="p-2 rounded-3 border"
-              style={{
-                background: '#fffbeb',
-                boxShadow: pulse ? '0 0 0 3px rgba(245,158,11,0.4)' : 'none',
-              }}
-            >
-              <div className="fw-bold text-warning">3</div>
-              <div style={{ fontSize: '.63rem' }}>ยังไม่ครบ</div>
-            </div>
-          </div>
-        </div>
-
-        <div className="border rounded-3 p-2 bg-white mb-2 shadow-sm">
-          <div className="d-flex justify-content-between align-items-center">
-            <div>
-              <span className="fw-bold">บ้านเลขที่ 24/1 ม.1</span>
-              <div className="text-muted" style={{ fontSize: '.66rem' }}>
-                สมาชิก 4 คน • เหลือคัดกรอง 1 คน
-              </div>
-            </div>
-            <span
-              className="btn btn-sm btn-primary rounded-pill px-2 py-1"
-              style={{
-                fontSize: '.68rem',
-                boxShadow: !pulse ? '0 0 0 4px rgba(37,99,235,0.35)' : 'none',
-              }}
-            >
-              เปิดสำรวจ →
+      <div className="d-flex flex-column justify-content-between" style={{ minHeight: 332 }}>
+        <div>
+          {/* Top Bar mini preview */}
+          <div
+            className="px-2 py-1 text-white d-flex justify-content-between align-items-center"
+            style={{ background: '#1e3a8a', fontSize: '.65rem' }}
+          >
+            <span className="fw-bold">🏥 อสม.สมศรี • ม.1</span>
+            <span className="d-flex gap-1">
+              <span className="badge bg-info text-dark">🎬 คู่มือ</span>
+              <span className="badge bg-light text-dark">ออก</span>
             </span>
           </div>
-        </div>
 
-        <div className="border rounded-3 p-2 bg-white">
-          <div className="d-flex justify-content-between align-items-center">
-            <div>
-              <span className="fw-bold">บ้านเลขที่ 45 ม.1</span>
-              <div className="text-success" style={{ fontSize: '.66rem' }}>
-                ✓ สำรวจและคัดกรองครบแล้ว
+          <div className="p-2 px-3" style={{ fontSize: '.74rem' }}>
+            <div className="fw-bold text-primary mb-2">🏠 บ้านที่ฉันรับผิดชอบ</div>
+
+            <div className="row g-1 mb-2 text-center">
+              <div className="col-4">
+                <div className="p-2 rounded-3 border bg-white">
+                  <div className="fw-bold text-primary">15</div>
+                  <div style={{ fontSize: '.6rem' }}>ทั้งหมด</div>
+                </div>
+              </div>
+              <div className="col-4">
+                <div className="p-2 rounded-3 border" style={{ background: '#ecfdf5' }}>
+                  <div className="fw-bold text-success">12</div>
+                  <div style={{ fontSize: '.6rem' }}>ครบแล้ว</div>
+                </div>
+              </div>
+              <div className="col-4">
+                <TargetButton
+                  {...tapProps}
+                  targetId="filter-pending"
+                  videoPulse={pulse}
+                  className="p-2 rounded-3 border w-100"
+                  style={{ background: '#fffbeb' }}
+                >
+                  <div className="fw-bold text-warning">3</div>
+                  <div style={{ fontSize: '.6rem' }}>ยังไม่ครบ</div>
+                </TargetButton>
               </div>
             </div>
-            <span className="badge bg-success-subtle text-success">ครบแล้ว</span>
+
+            <div className="border rounded-3 p-2 bg-white shadow-sm d-flex justify-content-between align-items-center">
+              <div className="text-start">
+                <div className="fw-bold">บ้านเลขที่ 24/1 ม.1</div>
+                <div className="text-muted" style={{ fontSize: '.63rem' }}>
+                  สมาชิก 4 คน • เหลือสำรวจ 1 คน
+                </div>
+              </div>
+              <TargetButton
+                {...tapProps}
+                targetId="house-card"
+                videoPulse={!pulse}
+                className="btn btn-sm btn-primary rounded-pill px-2 py-1 fw-bold"
+                style={{ fontSize: '.66rem' }}
+              >
+                เปิดสำรวจ →
+              </TargetButton>
+            </div>
+          </div>
+        </div>
+
+        {/* Fixed 4-button Mobile Bottom Bar preview */}
+        <div className="bg-white border-top px-1 py-1 d-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)', gap: 2 }}>
+          <TargetButton
+            {...tapProps}
+            targetId="nav-my-houses"
+            className="py-1 rounded-2 text-primary fw-bold bg-primary-subtle"
+            style={{ fontSize: '.62rem' }}
+          >
+            <div>🏠</div>บ้านของฉัน
+          </TargetButton>
+          <div className="text-center py-1 text-muted" style={{ fontSize: '.62rem' }}>
+            <div>🔍</div>สำรวจฯ
+          </div>
+          <div className="text-center py-1 text-muted" style={{ fontSize: '.62rem' }}>
+            <div>🩺</div>คัดกรอง
+          </div>
+          <div className="text-center py-1 text-muted" style={{ fontSize: '.62rem' }}>
+            <div>🗺️</div>แผนที่
           </div>
         </div>
       </div>
@@ -278,187 +297,314 @@ function PhoneMockupScreen({ type, tick }) {
 
   if (type === 'gps') {
     return (
-      <div className="p-3" style={{ fontSize: '.78rem' }}>
-        <div className="border rounded-3 p-3 bg-white shadow-sm mb-2">
+      <div className="p-3" style={{ fontSize: '.75rem' }}>
+        <div className="border rounded-3 p-2 bg-white shadow-sm mb-2">
           <div className="d-flex justify-content-between align-items-center mb-2">
-            <div>
-              <div className="text-muted" style={{ fontSize: '.68rem' }}>
-                <i className="fa-solid fa-house text-primary me-1" /> ม.1 บ้านเลขที่ <strong>24/1</strong>
-              </div>
-              <div className="fw-bold text-success" style={{ fontSize: '.74rem' }}>
-                <i className="fa-solid fa-user-nurse me-1" /> อสม: นางสมศรี
+            <div className="text-start">
+              <div className="fw-bold text-primary">🏠 ม.5 บ้านเลขที่ 99/1</div>
+              <div className="text-muted" style={{ fontSize: '.63rem' }}>
+                บ้านใหม่นอกฐาน HOSxP
               </div>
             </div>
-            <span className="badge bg-light text-secondary border" style={{ fontSize: '.64rem' }}>
-              เปลี่ยน อสม.
+            <span className="badge bg-primary-subtle text-primary" style={{ fontSize: '.6rem' }}>
+              บ้านใหม่
             </span>
           </div>
-          <hr className="my-2 opacity-25" />
-          <div
-            className="btn btn-sm w-100 rounded-pill fw-bold d-flex align-items-center justify-content-center"
+          <TargetButton
+            {...tapProps}
+            targetId="pin-btn"
+            videoPulse={pulse}
+            className="btn btn-sm w-100 rounded-pill fw-bold"
             style={{
               background: '#e0f2fe',
               color: '#0369a1',
               border: '2px solid #0284c7',
-              fontSize: '.75rem',
-              boxShadow: pulse ? '0 0 0 5px rgba(2,132,199,0.3)' : 'none',
-              transition: 'all .3s',
+              fontSize: '.72rem',
             }}
           >
-            <i className="fa-solid fa-location-crosshairs me-1" />
-            บันทึกพิกัดบ้าน / เข้าคิว HOSxP
-          </div>
+            📍 บันทึกพิกัดบ้าน / เข้าคิว HOSxP
+          </TargetButton>
         </div>
 
-        <div className="alert alert-success py-2 px-3 mb-0 small" style={{ fontSize: '.7rem', borderRadius: 10 }}>
-          <i className="fa-solid fa-satellite-dish me-1" />
-          จับสัญญาณดาวเทียมสำเร็จ (ความแม่นยำ ±4 เมตร) และส่งเข้าคิว HOSxP แล้ว
-        </div>
+        <TargetButton
+          {...tapProps}
+          targetId="gps-lock"
+          className="p-2 rounded-3 border bg-white w-100 text-start mb-2"
+          style={{ borderColor: '#bae6fd' }}
+        >
+          <div className="fw-bold text-success" style={{ fontSize: '.72rem' }}>
+            🛰️ จับสัญญาณต่อเนื่องได้ ±18 เมตร
+          </div>
+          <div className="text-muted" style={{ fontSize: '.63rem' }}>
+            16.123457, 103.654321 • ผ่านเกณฑ์ ≤ 100 ม.
+          </div>
+        </TargetButton>
+
+        <TargetButton
+          {...tapProps}
+          targetId="gps-confirm"
+          videoPulse={!pulse}
+          className="btn btn-sm btn-success w-100 rounded-pill fw-bold"
+          style={{ fontSize: '.72rem' }}
+        >
+          ✓ ยืนยันบันทึก (เก็บพิกัดชั่วคราวบ้านใหม่)
+        </TargetButton>
       </div>
     );
   }
 
-  if (type === 'chronic-type') {
+  if (type === 'survey-card') {
+    const showResidencyTab = practiceMode && activeTargetId !== 'tab-health';
     return (
-      <div className="p-3" style={{ fontSize: '.76rem' }}>
+      <div className="p-3" style={{ fontSize: '.74rem' }}>
         <div className="border rounded-3 p-2 bg-white shadow-sm">
-          <div className="d-flex justify-content-between mb-2">
-            <strong className="text-primary">นายสมชาย ใจดี</strong>
-            <span className="badge bg-light text-dark border">อายุ 58</span>
+          <div className="d-flex justify-content-between align-items-center mb-2">
+            <strong className="text-primary">นายสมชาย ใจดี (อายุ 58)</strong>
+            <span className="badge bg-warning-subtle text-warning-emphasis" style={{ fontSize: '.6rem' }}>
+              รอสำรวจ
+            </span>
           </div>
 
-          <div className="p-2 rounded-2 bg-light mb-2">
-            <div className="text-muted" style={{ fontSize: '.65rem' }}>
-              โรคประจำตัว (เลือกหลายโรคไขว้กันได้)
-            </div>
-            <div className="d-flex flex-wrap gap-1 mt-1">
-              <span className="badge bg-primary">✓ ความดันโลหิตสูง</span>
-              <span className="badge bg-primary">✓ เบาหวาน</span>
-              <span className="badge bg-white text-dark border">+ โรคไต</span>
-            </div>
+          <div className="d-flex gap-1 mb-2">
+            <TargetButton
+              {...tapProps}
+              targetId="tab-health"
+              className={`btn btn-sm flex-fill py-1 fw-bold ${
+                !showResidencyTab ? 'btn-primary' : 'btn-outline-secondary'
+              }`}
+              style={{ fontSize: '.66rem' }}
+            >
+              🩺 ข้อมูล/โรค
+            </TargetButton>
+            <TargetButton
+              {...tapProps}
+              targetId="tab-residency"
+              className={`btn btn-sm flex-fill py-1 fw-bold ${
+                showResidencyTab ? 'btn-primary' : 'btn-outline-secondary'
+              }`}
+              style={{ fontSize: '.66rem' }}
+            >
+              🏡 อยู่อาศัย/ย้ายบ้าน
+            </TargetButton>
           </div>
 
-          <div className="mb-2">
-            <div className="text-muted mb-1" style={{ fontSize: '.65rem' }}>
-              สถานะตาม HOSxP
+          {!showResidencyTab ? (
+            <div className="p-2 rounded-2 bg-light mb-2 text-start">
+              <div className="text-muted mb-1" style={{ fontSize: '.64rem' }}>
+                สถานะในบ้าน: <strong>เจ้าบ้าน</strong> • โรคประจำตัว (ติ๊กหลายโรคได้)
+              </div>
+              <div className="d-flex flex-wrap gap-1">
+                <span className="badge bg-primary">✓ ความดันฯ</span>
+                <span className="badge bg-primary">✓ เบาหวาน</span>
+                <span className="badge bg-white text-dark border">ปกติ</span>
+              </div>
             </div>
-            <div className="form-control form-control-sm mb-1" style={{ fontSize: '.72rem' }}>
-              Type 1 — มีชื่อตามทะเบียนบ้านและอยู่จริง
+          ) : (
+            <div className="p-2 rounded-2 bg-light mb-2 text-start">
+              <div className="fw-bold mb-1" style={{ fontSize: '.66rem' }}>
+                Type 1 — มีชื่อและอยู่จริง • จำหน่าย: 9 (ไม่จำหน่าย)
+              </div>
+              <div className="badge bg-warning-subtle text-dark border">
+                🚚 ย้ายบ้านในทะเบียน (ในหมู่ทันที / ข้ามหมู่รอกดยืนยัน)
+              </div>
             </div>
-            <div className="form-control form-control-sm" style={{ fontSize: '.72rem' }}>
-              9 — ไม่จำหน่าย (มีชีวิตและยังอยู่ในทะเบียน)
-            </div>
-          </div>
+          )}
 
-          <div
-            className="btn btn-sm btn-primary w-100 fw-bold"
-            style={{
-              fontSize: '.73rem',
-              boxShadow: pulse ? '0 0 0 4px rgba(37,99,235,0.35)' : 'none',
-            }}
+          <TargetButton
+            {...tapProps}
+            targetId="save-person"
+            videoPulse={pulse}
+            className="btn btn-sm btn-primary w-100 fw-bold rounded-pill"
+            style={{ fontSize: '.72rem' }}
           >
-            บันทึกประเภทอยู่อาศัยและสถานะจำหน่าย
-          </div>
+            💾 บันทึกข้อมูลสมาชิก
+          </TargetButton>
         </div>
       </div>
     );
   }
 
-  if (type === 'transfer') {
+  if (type === 'add-person') {
     return (
-      <div className="p-3" style={{ fontSize: '.75rem' }}>
-        <div
-          className="p-2 rounded-3 mb-2 border"
-          style={{ background: '#fffbeb', borderLeft: '4px solid #f59e0b' }}
-        >
-          <div className="fw-bold" style={{ color: '#b45309', fontSize: '.74rem' }}>
-            📥 รายการรอยืนยันย้ายเข้าบ้าน (1 รายการ)
+      <div className="p-3" style={{ fontSize: '.73rem' }}>
+        <div className="p-2 rounded-3 border bg-warning-subtle mb-2 text-start">
+          <div className="fw-bold text-warning-emphasis" style={{ fontSize: '.69rem' }}>
+            ⚠️ พบเลขบ้านคล้ายกันในหมู่ 5
           </div>
-          <div className="bg-white rounded-2 p-2 mt-1 border">
-            <div className="fw-bold">
-              <span className="badge bg-warning text-dark me-1">⏳ รอยืนยันย้ายเข้า</span>
-              นายกิตติ ใจดี
-            </div>
-            <div className="text-muted mt-1" style={{ fontSize: '.66rem' }}>
-              ย้ายจาก: บ้าน 10 ม.1 → ย้ายเข้า: <strong className="text-primary">บ้าน 20 ม.2</strong>
-            </div>
-            <div className="d-flex gap-1 mt-2">
-              <span
-                className="btn btn-sm btn-success rounded-pill flex-fill py-1 fw-bold"
-                style={{
-                  fontSize: '.68rem',
-                  boxShadow: pulse ? '0 0 0 4px rgba(22,163,74,0.35)' : 'none',
-                }}
-              >
-                ✓ ยืนยันรับเข้าบ้าน
-              </span>
-              <span className="btn btn-sm btn-outline-danger rounded-pill py-1" style={{ fontSize: '.68rem' }}>
-                ปฏิเสธ
-              </span>
-            </div>
+          <div className="text-muted mb-1" style={{ fontSize: '.63rem' }}>
+            ค้นหา &ldquo;024/1&rdquo; ไม่พบ — แต่พบบ้าน &ldquo;24/1&rdquo; (4 คน)
           </div>
+          <TargetButton
+            {...tapProps}
+            targetId="check-similar"
+            videoPulse={pulse}
+            className="btn btn-sm btn-warning text-dark fw-bold rounded-pill w-100 py-1"
+            style={{ fontSize: '.66rem' }}
+          >
+            เปิดบ้าน &ldquo;24/1&rdquo; นี้แทน
+          </TargetButton>
         </div>
 
-        <div className="border rounded-3 p-2 bg-white small">
-          <div className="fw-bold text-secondary" style={{ fontSize: '.68rem' }}>
-            สรุปเงื่อนไขการย้ายบ้าน:
+        <div className="p-2 rounded-3 border bg-white shadow-sm text-start">
+          <div className="fw-bold text-primary mb-1" style={{ fontSize: '.72rem' }}>
+            ➕ เพิ่มผู้อาศัยใหม่
           </div>
-          <div style={{ fontSize: '.66rem' }}>
-            • <strong>ย้ายในหมู่ตัวเอง / เจ้าหน้าที่กดย้าย</strong> → ย้ายทันที
-            <br />• <strong>อสม. กดย้ายข้ามหมู่</strong> → รอหมู่ปลายทางกดยืนยันรับเข้า
+          <div className="p-1 px-2 rounded-2 bg-danger-subtle border border-danger-subtle mb-2">
+            <div className="fw-bold text-danger" style={{ fontSize: '.64rem' }}>
+              พบชื่อ &ldquo;นางสมศรี ใจดี&rdquo; อยู่บ้าน 10 ม.5 แล้ว
+            </div>
+            <TargetButton
+              {...tapProps}
+              targetId="check-dup-name"
+              className="btn btn-sm btn-outline-danger bg-white rounded-pill w-100 mt-1 py-0 fw-bold"
+              style={{ fontSize: '.64rem' }}
+            >
+              ใช้คนนี้ย้ายเข้าบ้านแทน
+            </TargetButton>
+          </div>
+          <TargetButton
+            {...tapProps}
+            targetId="save-new-person"
+            videoPulse={!pulse}
+            className="btn btn-sm btn-success w-100 rounded-pill fw-bold"
+            style={{ fontSize: '.7rem' }}
+          >
+            บันทึกคนใหม่เข้าบ้านนี้ (ถ้าเป็นคนใหม่จริง)
+          </TargetButton>
+        </div>
+      </div>
+    );
+  }
+
+  if (type === 'screening-2570') {
+    return (
+      <div className="p-3" style={{ fontSize: '.74rem' }}>
+        <div className="p-2 rounded-3 border bg-white shadow-sm mb-2 d-flex justify-content-between align-items-center">
+          <div className="text-start">
+            <div className="fw-bold">นางสาย ใจดี (อายุ 45 ปี)</div>
+            <div className="text-muted" style={{ fontSize: '.63rem' }}>
+              ม.1 บ้าน 24/1 • ยังไม่คัดกรอง 2570
+            </div>
+          </div>
+          <TargetButton
+            {...tapProps}
+            targetId="open-2570"
+            videoPulse={pulse}
+            className="btn btn-sm btn-primary rounded-pill px-2 py-1 fw-bold"
+            style={{ fontSize: '.66rem' }}
+          >
+            📋 คัดกรอง 2570
+          </TargetButton>
+        </div>
+
+        {/* Fullscreen 2570 Mobile Stepper Card Preview */}
+        <div className="rounded-3 border bg-white overflow-hidden shadow-sm">
+          <div
+            className="px-2 py-1 text-white d-flex justify-content-between align-items-center"
+            style={{ background: '#0f766e', fontSize: '.66rem' }}
+          >
+            <span className="fw-bold">คัดกรอง 2570 • นางสาย (45 ปี)</span>
+            <span className="badge bg-light text-dark">⋯</span>
+          </div>
+          <div className="p-2 text-start">
+            <div className="badge bg-info-subtle text-info-emphasis border mb-1" style={{ fontSize: '.61rem' }}>
+              อายุ &lt; 60 ปี: ซ่อนหมวดผู้สูงอายุให้อัตโนมัติ
+            </div>
+            <div className="p-2 rounded-2 bg-light" style={{ fontSize: '.66rem' }}>
+              หมวด 2/18: พฤติกรรมสุขภาพ (สูบบุหรี่ / สุรา / ออกกำลังกาย)
+            </div>
+          </div>
+          <div className="px-2 py-1 bg-light border-top d-flex justify-content-between align-items-center gap-1">
+            <span className="btn btn-sm btn-outline-secondary py-0 px-2" style={{ fontSize: '.64rem' }}>
+              ← ก่อนหน้า
+            </span>
+            <TargetButton
+              {...tapProps}
+              targetId="next-tab"
+              className="btn btn-sm btn-outline-primary py-0 px-2 fw-bold"
+              style={{ fontSize: '.64rem' }}
+            >
+              ถัดไป →
+            </TargetButton>
+            <TargetButton
+              {...tapProps}
+              targetId="save-2570"
+              videoPulse={!pulse}
+              className="btn btn-sm btn-success py-0 px-2 fw-bold"
+              style={{ fontSize: '.64rem' }}
+            >
+              💾 บันทึก
+            </TargetButton>
           </div>
         </div>
       </div>
     );
   }
 
+  // Chapter 7: health-map
   return (
-    <div className="p-3" style={{ fontSize: '.75rem' }}>
-      <div className="fw-bold text-primary mb-2">
-        <i className="fa-solid fa-heart-pulse me-1" /> คัดกรองรายบุคคล 4 KPI
-      </div>
-      <div className="d-flex flex-column gap-2">
-        <div className="p-2 rounded-3 border bg-white d-flex justify-content-between align-items-center">
-          <div>
-            <strong>1. วัณโรค (TB)</strong>
-            <div className="text-muted" style={{ fontSize: '.65rem' }}>
-              กลุ่มเสี่ยง / ผู้สูงอายุ
-            </div>
-          </div>
-          <span className="badge bg-success">ปกติ</span>
+    <div className="p-3" style={{ fontSize: '.74rem' }}>
+      <TargetButton
+        {...tapProps}
+        targetId="map-mode"
+        className="p-2 rounded-3 border bg-white shadow-sm w-100 mb-2 d-flex justify-content-between align-items-center"
+      >
+        <span className="fw-bold text-primary" style={{ fontSize: '.7rem' }}>
+          🗺️ โหมด: สถานะงานสำรวจ
+        </span>
+        <span className="badge bg-light text-dark border" style={{ fontSize: '.62rem' }}>
+          🟢 🟠 🔴
+        </span>
+      </TargetButton>
+
+      <div
+        className="rounded-3 border position-relative p-2 mb-2"
+        style={{
+          height: 112,
+          background: 'linear-gradient(135deg, #e2e8f0 0%, #f1f5f9 100%)',
+        }}
+      >
+        <span className="badge bg-success position-absolute" style={{ top: 14, left: 22, fontSize: '.64rem' }}>
+          🏠 12
+        </span>
+        <span className="badge bg-danger position-absolute" style={{ top: 68, right: 24, fontSize: '.64rem' }}>
+          🏠 55
+        </span>
+        <div className="position-absolute" style={{ top: 34, left: '36%' }}>
+          <TargetButton
+            {...tapProps}
+            targetId="map-pin"
+            videoPulse={pulse}
+            className="badge bg-warning text-dark px-2 py-1 shadow-sm"
+            style={{ fontSize: '.7rem' }}
+          >
+            🟠 บ้าน 24/1
+          </TargetButton>
         </div>
         <div
-          className="p-2 rounded-3 border bg-white d-flex justify-content-between align-items-center"
-          style={{ boxShadow: pulse ? '0 0 0 3px rgba(37,99,235,0.3)' : 'none' }}
+          className="position-absolute bg-white rounded-2 px-2 py-1 border"
+          style={{ bottom: 6, left: 6, fontSize: '.58rem' }}
         >
-          <div>
-            <strong>2. มะเร็งลำไส้ใหญ่ (FIT Test)</strong>
-            <div className="text-muted" style={{ fontSize: '.65rem' }}>
-              อายุ 50–70 ปี
-            </div>
-          </div>
-          <span className="btn btn-sm btn-primary py-0 px-2" style={{ fontSize: '.66rem' }}>
-            บันทึกผล
-          </span>
+          🟢ครบ • 🟠รอ KPI • 🔴ยังไม่สำรวจ
         </div>
-        <div className="p-2 rounded-3 border bg-white d-flex justify-content-between align-items-center">
-          <div>
-            <strong>3. พยาธิใบไม้ตับ (OV)</strong>
-            <div className="text-muted" style={{ fontSize: '.65rem' }}>
-              อายุ 15 ปีขึ้นไป
-            </div>
+      </div>
+
+      <div className="border rounded-3 p-2 bg-white shadow-sm d-flex justify-content-between align-items-center">
+        <div className="text-start">
+          <div className="fw-bold">บ้านเลขที่ 24/1 ม.1</div>
+          <div className="text-warning-emphasis" style={{ fontSize: '.63rem' }}>
+            🟠 รอคัดกรอง 2570 (1 คน)
           </div>
-          <span className="badge bg-success">ตรวจแล้ว</span>
         </div>
-        <div className="p-2 rounded-3 border bg-white d-flex justify-content-between align-items-center">
-          <div>
-            <strong>4. พัฒนาการเด็ก (DSPM)</strong>
-            <div className="text-muted" style={{ fontSize: '.65rem' }}>
-              เด็กเล็ก 0–5 ปี
-            </div>
-          </div>
-          <span className="badge bg-info text-dark">สมวัย</span>
-        </div>
+        <TargetButton
+          {...tapProps}
+          targetId="map-open-house"
+          videoPulse={!pulse}
+          className="btn btn-sm btn-primary rounded-pill px-2 py-1 fw-bold"
+          style={{ fontSize: '.66rem' }}
+        >
+          เปิดดูบ้านนี้ →
+        </TargetButton>
       </div>
     </div>
   );
@@ -473,12 +619,54 @@ export default function VhvGuidePage() {
   const [tick, setTick] = useState(0);
   const [copiedNotice, setCopiedNotice] = useState('');
 
+  // Step 1 Upgrade States: Practice Mode, Font Scale, FAQ Accordion
+  const [guideMode, setGuideMode] = useState('video'); // 'video' | 'practice'
+  const [practiceStepIdx, setPracticeStepIdx] = useState(0);
+  const [practiceFeedback, setPracticeFeedback] = useState(null);
+  const [completedChapters, setCompletedChapters] = useState(() => new Set());
+  const [fontScaleLevel, setFontScaleLevel] = useState(0);
+  const [openFaqId, setOpenFaqId] = useState(GUIDE_FAQS[0]?.id || '');
+
   const audioRef = useRef(null);
   const timerRef = useRef(null);
-  const currentScene = SCENES[currentIdx];
+  const playerCardRef = useRef(null);
+  const currentScene = GUIDE_CHAPTERS[currentIdx] || GUIDE_CHAPTERS[0];
+  const fontScaleObj = FONT_SCALES[fontScaleLevel] || FONT_SCALES[0];
+
+  // Read ?chapter=... deep link and saved font scale preference on mount
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const chapterParam = params.get('chapter');
+    if (chapterParam) {
+      setCurrentIdx(resolveChapterIndex(chapterParam, GUIDE_CHAPTERS));
+    }
+    try {
+      const savedScale = window.localStorage.getItem(FONT_STORAGE_KEY);
+      if (savedScale !== null) {
+        setFontScaleLevel(clampFontScaleLevel(savedScale));
+      }
+    } catch {
+      // Ignore storage failures
+    }
+  }, []);
+
+  const changeFontScale = (delta) => {
+    setFontScaleLevel((prev) => {
+      const next = clampFontScaleLevel(prev + delta);
+      try {
+        window.localStorage.setItem(FONT_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage failures
+      }
+      return next;
+    });
+  };
 
   // Stop any active audio and speech synthesis
-  const stopAudio = useCallback(() => { generationRef.current += 1;
+  const generationRef = useRef(0);
+  const stopAudio = useCallback(() => {
+    generationRef.current += 1;
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
@@ -490,68 +678,89 @@ export default function VhvGuidePage() {
 
   const [audioError, setAudioError] = useState('');
   const [narrationEnded, setNarrationEnded] = useState(false);
-  const generationRef = useRef(0);
   const speechRateRef = useRef(speechRate);
   speechRateRef.current = speechRate;
-  const playAudioForScene = useCallback((scene) => {
-    stopAudio();
-    setNarrationEnded(false);
-    setSceneProgress(0);
-    setAudioError('');
-    if (!voiceEnabled) return;
-    const generation = generationRef.current;
-    const current = () => generation === generationRef.current;
-    const done = () => { if (current()) { setSceneProgress(100); setNarrationEnded(true); } };
-    const fail = () => { if (current()) { setAudioError('เล่นเสียงไม่สำเร็จ กรุณากดฟังซ้ำ'); setIsPlaying(false); } };
-    const fallback = () => {
-      if (!current()) return;
-      if (!('speechSynthesis' in window)) { fail(); return; }
-      const utter = new SpeechSynthesisUtterance(scene.voiceText);
-      utter.lang = 'th-TH';
-      utter.rate = speechRateRef.current;
-      utter.onend = done;
-      utter.onerror = fail;
-      window.speechSynthesis.speak(utter);
-    };
-    if (!scene.audioSrc) { fallback(); return; }
-    const audio = new Audio(scene.audioSrc);
-    audioRef.current = audio;
-    audio.playbackRate = speechRateRef.current;
-    audio.onended = done;
-    audio.ontimeupdate = () => {
-      if (current() && Number.isFinite(audio.duration) && audio.duration > 0)
-        setSceneProgress(audio.currentTime / audio.duration * 100);
-    };
-    audio.play().catch(fallback);
-  }, [voiceEnabled, stopAudio]);
+
+  const playAudioForScene = useCallback(
+    (scene) => {
+      stopAudio();
+      setNarrationEnded(false);
+      setSceneProgress(0);
+      setAudioError('');
+      if (!voiceEnabled) return;
+      const generation = generationRef.current;
+      const current = () => generation === generationRef.current;
+      const done = () => {
+        if (current()) {
+          setSceneProgress(100);
+          setNarrationEnded(true);
+        }
+      };
+      const fail = () => {
+        if (current()) {
+          setAudioError('เล่นเสียงไม่สำเร็จ กรุณากดฟังซ้ำ');
+          setIsPlaying(false);
+        }
+      };
+      const fallback = () => {
+        if (!current()) return;
+        if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+          fail();
+          return;
+        }
+        const utter = new SpeechSynthesisUtterance(scene.voiceText);
+        utter.lang = 'th-TH';
+        utter.rate = speechRateRef.current;
+        utter.onend = done;
+        utter.onerror = fail;
+        window.speechSynthesis.speak(utter);
+      };
+      if (!scene.audioSrc) {
+        fallback();
+        return;
+      }
+      const audio = new Audio(scene.audioSrc);
+      audioRef.current = audio;
+      audio.playbackRate = speechRateRef.current;
+      audio.onended = done;
+      audio.ontimeupdate = () => {
+        if (current() && Number.isFinite(audio.duration) && audio.duration > 0) {
+          setSceneProgress((audio.currentTime / audio.duration) * 100);
+        }
+      };
+      audio.play().catch(fallback);
+    },
+    [voiceEnabled, stopAudio]
+  );
 
   useEffect(() => {
-    if (!isPlaying || !voiceEnabled || !narrationEnded) return;
-    if (currentIdx < SCENES.length - 1) {
+    if (!isPlaying || !voiceEnabled || !narrationEnded || guideMode !== 'video') return;
+    if (currentIdx < GUIDE_CHAPTERS.length - 1) {
       setNarrationEnded(false);
       setCurrentIdx(currentIdx + 1);
-    } else setIsPlaying(false);
-  }, [isPlaying, voiceEnabled, narrationEnded, currentIdx]);
-// Play audio when current scene changes while playing
+    } else {
+      setIsPlaying(false);
+    }
+  }, [isPlaying, voiceEnabled, narrationEnded, currentIdx, guideMode]);
+
   useEffect(() => {
-    if (isPlaying) {
+    if (isPlaying && guideMode === 'video') {
       playAudioForScene(currentScene);
     } else {
       stopAudio();
     }
     return () => stopAudio();
-  }, [currentIdx, isPlaying, currentScene, playAudioForScene, stopAudio]);
+  }, [currentIdx, isPlaying, guideMode, currentScene, playAudioForScene, stopAudio]);
 
-  // Handle audio rate changes
   useEffect(() => {
     if (audioRef.current) {
       audioRef.current.playbackRate = speechRate;
     }
   }, [speechRate]);
 
-  // Progress timer for auto-advancing scenes
+  // Progress timer when voiceover is disabled in video mode
   useEffect(() => {
-    if (!isPlaying || voiceEnabled) {
+    if (!isPlaying || voiceEnabled || guideMode !== 'video') {
       if (timerRef.current) clearInterval(timerRef.current);
       return;
     }
@@ -563,7 +772,7 @@ export default function VhvGuidePage() {
         const next = prev + (stepMs / totalMs) * 100;
         if (next >= 100) {
           setCurrentIdx((idx) => {
-            if (idx < SCENES.length - 1) return idx + 1;
+            if (idx < GUIDE_CHAPTERS.length - 1) return idx + 1;
             setIsPlaying(false);
             return idx;
           });
@@ -576,31 +785,110 @@ export default function VhvGuidePage() {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
     };
-  }, [isPlaying, voiceEnabled, currentScene.durationSec]);
+  }, [isPlaying, voiceEnabled, guideMode, currentScene.durationSec]);
 
   // Subtle visual pulse tick
   useEffect(() => {
-    if (isPlaying) return;
-    const id = setInterval(() => setTick((t) => t + 1), 1200);
+    if (isPlaying && guideMode === 'video') return;
+    const id = setInterval(() => setTick((t) => t + 1), 1000);
     return () => clearInterval(id);
-  }, [isPlaying]);
+  }, [isPlaying, guideMode]);
 
   const handleTogglePlay = () => {
-    if (!isPlaying && currentIdx === SCENES.length - 1 && sceneProgress >= 95) {
+    if (guideMode !== 'video') setGuideMode('video');
+    if (!isPlaying && currentIdx === GUIDE_CHAPTERS.length - 1 && sceneProgress >= 95) {
       setCurrentIdx(0);
       setSceneProgress(0);
     }
     setIsPlaying((p) => !p);
   };
 
-  const handleSelectScene = (index) => {
-    setCurrentIdx(index);
+  const handleSelectScene = (index, scrollTop = false) => {
+    const safeIdx = Math.max(0, Math.min(GUIDE_CHAPTERS.length - 1, index));
+    setCurrentIdx(safeIdx);
     setSceneProgress(0);
+    setPracticeStepIdx(0);
+    setPracticeFeedback(null);
+    if (typeof window !== 'undefined') {
+      const targetId = GUIDE_CHAPTERS[safeIdx]?.id;
+      if (targetId) {
+        window.history.replaceState(null, '', `?chapter=${targetId}`);
+      }
+      if (scrollTop) {
+        playerCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  };
+
+  const handleSwitchMode = (nextMode) => {
+    setGuideMode(nextMode);
+    if (nextMode === 'practice') {
+      setIsPlaying(false);
+      stopAudio();
+      setPracticeStepIdx(0);
+      setPracticeFeedback(null);
+    }
+  };
+
+  const practiceSteps = currentScene.practiceSteps || [];
+  const activePracticeStep = practiceSteps[practiceStepIdx] || null;
+  const practiceFinished = practiceSteps.length > 0 && practiceStepIdx >= practiceSteps.length;
+  const completedTargetSet = new Set(
+    practiceSteps.slice(0, practiceStepIdx).map((s) => s.targetId)
+  );
+
+  const handlePracticeTap = (tappedTargetId) => {
+    if (practiceFinished || !activePracticeStep) return;
+    if (tappedTargetId === activePracticeStep.targetId) {
+      const nextIdx = practiceStepIdx + 1;
+      setPracticeStepIdx(nextIdx);
+      if (nextIdx >= practiceSteps.length) {
+        setCompletedChapters((prev) => {
+          const next = new Set(prev);
+          next.add(currentScene.id);
+          return next;
+        });
+        setPracticeFeedback({
+          tone: 'success',
+          text: `🎉 เยี่ยมมาก! คุณลองกดบทที่ ${currentScene.id} ครบทุกขั้นแล้ว`,
+        });
+      } else {
+        setPracticeFeedback({
+          tone: 'success',
+          text: `✅ กดถูกแล้ว! ขั้นต่อไป: ${practiceSteps[nextIdx].instruction}`,
+        });
+      }
+    } else {
+      setPracticeFeedback({
+        tone: 'warning',
+        text: `ลองแตะที่ปุ่มกรอบสีส้ม ("👆 แตะตรงนี้") ตามขั้นตอนด้านบนนะครับ`,
+      });
+    }
+  };
+
+  const handleCopyChapterLink = async () => {
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const chapterUrl = buildChapterShareUrl(origin, currentScene.id);
+    const shareText = `📘 คู่มือ อสม. (${currentScene.badge}: ${currentScene.title})\n${chapterUrl}`;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(shareText);
+        setCopiedNotice(`คัดลอกลิงก์บทที่ ${currentScene.id} แล้ว ส่งเข้ากลุ่ม LINE ได้เลย`);
+        setTimeout(() => setCopiedNotice(''), 3500);
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.prompt('คัดลอกลิงก์บทนี้:', chapterUrl);
+    }
   };
 
   const handleShareLine = async () => {
-    const shareUrl = typeof window !== 'undefined' ? window.location.href : '';
-    const shareText = '🎬 วิดีโอสอนการใช้งานระบบสำรวจสุขภาพโนนสว่าง (สำหรับ อสม. ผ่าน LINE LIFF)';
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const shareUrl = buildChapterShareUrl(origin, currentScene.id);
+    const shareText = `🎬 คู่มือ อสม. ระบบสำรวจสุขภาพโนนสว่าง (${currentScene.badge}: ${currentScene.title})`;
     if (typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({ title: shareText, text: shareText, url: shareUrl });
@@ -609,7 +897,7 @@ export default function VhvGuidePage() {
         // fallback
       }
     }
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(`${shareText}\n${shareUrl}`);
       setCopiedNotice('คัดลอกลิงก์คู่มือแล้ว สามารถวางส่งในกลุ่ม LINE อสม. ได้เลย');
       setTimeout(() => setCopiedNotice(''), 3500);
@@ -632,25 +920,61 @@ export default function VhvGuidePage() {
             <div className="d-flex justify-content-between align-items-start flex-wrap gap-3">
               <div>
                 <span className="badge bg-warning text-dark mb-2">
-                  <i className="fa-brands fa-line me-1" /> คู่มือวิดีโอ Interactive สำหรับ อสม.
+                  <i className="fa-brands fa-line me-1" /> คู่มือ Interactive 7 บทล่าสุดสำหรับ อสม.
                 </span>
                 <h1 className="h4 fw-bold mb-1">
-                  วิดีโอสอนการใช้งานระบบสำรวจสุขภาพ (ผ่าน LINE LIFF)
+                  คู่มือสอนใช้งาน &amp; ฝึกแตะหน้าจอมือถือ (ผ่าน LINE LIFF)
                 </h1>
                 <p className="mb-0 small text-white-50">
-                  รพ.สต.บ้านโนนสว่าง • กดปุ่ม ▶ เล่นวิดีโอเพื่อฟังเสียงบรรยายและดูภาพจำลองหน้าจอทีละขั้นตอน
+                  รพ.สต.บ้านโนนสว่าง • ดูแบบวิดีโอพร้อมเสียงบรรยาย หรือสลับโหมด &ldquo;ลองแตะตามทีละขั้น&rdquo; ได้เลย
                 </p>
               </div>
-              <div className="d-flex gap-2 flex-wrap">
+              <div className="d-flex gap-2 flex-wrap align-items-center">
+                {/* Font Size ก- / ก+ Controls */}
+                <div
+                  className="btn-group btn-group-sm bg-white rounded-pill p-1 shadow-sm"
+                  role="group"
+                  aria-label="ปรับขนาดตัวอักษร"
+                >
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-light rounded-pill fw-bold"
+                    disabled={fontScaleLevel === 0}
+                    onClick={() => changeFontScale(-1)}
+                    aria-label="ลดขนาดตัวอักษร"
+                  >
+                    ก-
+                  </button>
+                  <span className="px-2 d-flex align-items-center text-dark fw-semibold" style={{ fontSize: '.78rem' }}>
+                    {fontScaleObj.label}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-light rounded-pill fw-bold"
+                    disabled={fontScaleLevel === FONT_SCALES.length - 1}
+                    onClick={() => changeFontScale(1)}
+                    aria-label="เพิ่มขนาดตัวอักษร"
+                  >
+                    ก+
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCopyChapterLink}
+                  className="btn btn-sm btn-outline-light fw-bold rounded-pill px-3"
+                >
+                  📋 คัดลอกลิงก์บทนี้
+                </button>
                 <button
                   type="button"
                   onClick={handleShareLine}
                   className="btn btn-sm btn-light fw-bold rounded-pill px-3"
                 >
-                  <i className="fa-solid fa-share-nodes me-1 text-success" /> แชร์เข้ากลุ่ม LINE อสม.
+                  <i className="fa-solid fa-share-nodes me-1 text-success" /> แชร์เข้ากลุ่ม LINE
                 </button>
                 <Link href="/login" className="btn btn-sm btn-warning fw-bold rounded-pill px-3">
-                  <i className="fa-solid fa-right-to-bracket me-1" /> ไปหน้าเข้าใช้งานจริง
+                  <i className="fa-solid fa-right-to-bracket me-1" /> ไปหน้าใช้งานจริง
                 </Link>
               </div>
             </div>
@@ -662,47 +986,71 @@ export default function VhvGuidePage() {
           </div>
         </div>
 
-        {/* Video Player Area */}
-        <div className="card border-0 shadow-sm mb-3" style={{ borderRadius: 18 }}>
+        {/* Main Interactive Card */}
+        <div
+          id="guide-player-card"
+          ref={playerCardRef}
+          className="card border-0 shadow-sm mb-3"
+          style={{ borderRadius: 18 }}
+        >
           <div className="card-body p-3 p-md-4">
-            {/* Player Top Control Bar */}
+            {/* Mode Switch + Player Top Control Bar */}
             <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 pb-3 mb-3 border-bottom">
-              <div className="d-flex align-items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleTogglePlay}
-                  className={`btn ${isPlaying ? 'btn-danger' : 'btn-success'} rounded-pill px-4 fw-bold shadow-sm`}
-                >
-                  <i className={`fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'} me-2`} />
-                  {isPlaying ? 'หยุดเล่น' : '▶ เล่นวิดีโอพร้อมเสียงบรรยาย'}
-                </button>
+              <div className="d-flex align-items-center gap-2 flex-wrap">
+                <div className="btn-group" role="group" aria-label="เลือกรูปแบบการเรียนรู้">
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode('video')}
+                    className={`btn btn-sm fw-bold ${
+                      guideMode === 'video' ? 'btn-success' : 'btn-outline-success'
+                    }`}
+                  >
+                    🎬 ดูแบบวิดีโอ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchMode('practice')}
+                    className={`btn btn-sm fw-bold ${
+                      guideMode === 'practice' ? 'btn-warning text-dark' : 'btn-outline-warning text-dark'
+                    }`}
+                  >
+                    👆 ลองแตะตามทีละขั้น
+                  </button>
+                </div>
+
+                {guideMode === 'video' && (
+                  <button
+                    type="button"
+                    onClick={handleTogglePlay}
+                    className={`btn btn-sm ${isPlaying ? 'btn-danger' : 'btn-primary'} rounded-pill px-3 fw-bold shadow-sm`}
+                  >
+                    <i className={`fa-solid ${isPlaying ? 'fa-pause' : 'fa-play'} me-1`} />
+                    {isPlaying ? 'หยุดเล่น' : 'เล่นพร้อมเสียงบรรยาย'}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   disabled={currentIdx === 0}
                   onClick={() => handleSelectScene(Math.max(0, currentIdx - 1))}
                   className="btn btn-outline-secondary btn-sm rounded-pill px-3"
                 >
-                  <i className="fa-solid fa-backward-step" /> ก่อนหน้า
+                  <i className="fa-solid fa-backward-step" /> บทก่อนหน้า
                 </button>
                 <button
                   type="button"
-                  disabled={currentIdx === SCENES.length - 1}
-                  onClick={() => handleSelectScene(Math.min(SCENES.length - 1, currentIdx + 1))}
+                  disabled={currentIdx === GUIDE_CHAPTERS.length - 1}
+                  onClick={() => handleSelectScene(Math.min(GUIDE_CHAPTERS.length - 1, currentIdx + 1))}
                   className="btn btn-outline-secondary btn-sm rounded-pill px-3"
                 >
-                  ถัดไป <i className="fa-solid fa-forward-step" />
+                  บทถัดไป <i className="fa-solid fa-forward-step" />
                 </button>
               </div>
 
               <div className="d-flex align-items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    const next = !voiceEnabled;
-                    setVoiceEnabled(next);
-                    
-                    
-                  }}
+                  onClick={() => setVoiceEnabled((v) => !v)}
                   className={`btn btn-sm rounded-pill px-3 ${
                     voiceEnabled ? 'btn-primary' : 'btn-outline-secondary'
                   }`}
@@ -724,28 +1072,92 @@ export default function VhvGuidePage() {
               </div>
             </div>
 
-            {audioError && <div role="alert" className="alert alert-warning">{audioError}</div>}
+            {audioError && <div role="alert" className="alert alert-warning py-2 small">{audioError}</div>}
+
             {/* Scene Progress Timeline */}
             <div className="mb-3">
-              <div className="d-flex justify-content-between small text-muted mb-1">
+              <div className="d-flex justify-content-between small text-muted mb-1 flex-wrap gap-1">
                 <span>
-                  กำลังแสดง: <strong className="text-dark">{currentScene.badge}</strong> — {currentScene.title}
+                  กำลังดู: <strong className="text-dark">{currentScene.badge}</strong> — {currentScene.title}
                 </span>
                 <span>
-                  บทที่ {currentIdx + 1} จาก {SCENES.length}
+                  {guideMode === 'practice'
+                    ? `โหมดลองแตะ: ขั้นที่ ${Math.min(practiceStepIdx + 1, practiceSteps.length)}/${practiceSteps.length}`
+                    : `บทที่ ${currentIdx + 1} จาก ${GUIDE_CHAPTERS.length}`}
                 </span>
               </div>
               <div className="progress" style={{ height: 8, borderRadius: 8 }}>
                 <div
-                  className="progress-bar bg-success"
+                  className={`progress-bar ${guideMode === 'practice' ? 'bg-warning' : 'bg-success'}`}
                   role="progressbar"
                   style={{
-                    width: `${((currentIdx + sceneProgress / 100) / SCENES.length) * 100}%`,
+                    width:
+                      guideMode === 'practice'
+                        ? `${practiceSteps.length ? (practiceStepIdx / practiceSteps.length) * 100 : 100}%`
+                        : `${((currentIdx + sceneProgress / 100) / GUIDE_CHAPTERS.length) * 100}%`,
                     transition: 'width .25s linear',
                   }}
                 />
               </div>
             </div>
+
+            {/* Practice Mode Active Instruction Banner */}
+            {guideMode === 'practice' && (
+              <div
+                className={`alert py-2 px-3 mb-3 ${
+                  practiceFinished ? 'alert-success' : 'alert-warning'
+                }`}
+                style={{ borderRadius: 12, fontSize: `${fontScaleObj.scale}rem` }}
+              >
+                {practiceFinished ? (
+                  <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                    <span className="fw-bold">
+                      🎉 เก่งมาก! ลองแตะบทที่ {currentScene.id} ครบทุกขั้นตอนแล้ว
+                    </span>
+                    <div className="d-flex gap-2">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline-success rounded-pill fw-bold"
+                        onClick={() => {
+                          setPracticeStepIdx(0);
+                          setPracticeFeedback(null);
+                        }}
+                      >
+                        🔄 ลองแตะอีกครั้ง
+                      </button>
+                      {currentIdx < GUIDE_CHAPTERS.length - 1 && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-success rounded-pill fw-bold"
+                          onClick={() => handleSelectScene(currentIdx + 1)}
+                        >
+                          ไปบทถัดไป →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="fw-bold">
+                      👆 ขั้นที่ {practiceStepIdx + 1} / {practiceSteps.length}:{' '}
+                      {activePracticeStep?.instruction}
+                    </div>
+                    {activePracticeStep?.hint && (
+                      <div className="small text-muted mt-1">{activePracticeStep.hint}</div>
+                    )}
+                    {practiceFeedback && (
+                      <div
+                        className={`small fw-bold mt-1 ${
+                          practiceFeedback.tone === 'success' ? 'text-success' : 'text-danger'
+                        }`}
+                      >
+                        {practiceFeedback.text}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Main Split View: Left = Phone Screen Simulation, Right = Step-by-Step Explanation */}
             <div className="row g-4 align-items-center">
@@ -754,14 +1166,13 @@ export default function VhvGuidePage() {
                 <div
                   className="mx-auto shadow"
                   style={{
-                    maxWidth: 300,
+                    maxWidth: 304,
                     borderRadius: 28,
                     border: '7px solid #1e293b',
                     background: '#f8fafc',
                     overflow: 'hidden',
                   }}
                 >
-                  {/* Phone Status Bar */}
                   <div
                     className="d-flex justify-content-between align-items-center px-3 py-1 text-white"
                     style={{ background: '#0f172a', fontSize: '.68rem' }}
@@ -769,13 +1180,25 @@ export default function VhvGuidePage() {
                     <span>LINE LIFF</span>
                     <span>5G • 100%</span>
                   </div>
-                  <PhoneMockupScreen type={currentScene.mockup} tick={tick} />
+                  <PhoneMockupScreen
+                    type={currentScene.mockup}
+                    tick={tick}
+                    practiceMode={guideMode === 'practice'}
+                    activeTargetId={activePracticeStep?.targetId || ''}
+                    completedTargets={completedTargetSet}
+                    onPracticeTap={handlePracticeTap}
+                  />
                 </div>
               </div>
 
-              {/* Explanation & Subtitle Panel */}
-              <div className="col-12 col-md-7">
-                <span className="badge bg-success-subtle text-success mb-2">{currentScene.badge}</span>
+              {/* Explanation & Subtitle Panel (scaled with ก- / ก+) */}
+              <div className="col-12 col-md-7" style={{ fontSize: `${fontScaleObj.scale}rem` }}>
+                <div className="d-flex align-items-center gap-2 mb-2 flex-wrap">
+                  <span className="badge bg-success-subtle text-success">{currentScene.badge}</span>
+                  {completedChapters.has(currentScene.id) && (
+                    <span className="badge bg-warning text-dark">✓ ฝึกแตะบทนี้แล้ว</span>
+                  )}
+                </div>
                 <h2 className="h5 fw-bold text-dark mb-3">{currentScene.title}</h2>
 
                 {/* Voiceover Subtitle Box */}
@@ -783,25 +1206,36 @@ export default function VhvGuidePage() {
                   className="p-3 rounded-3 mb-3 border"
                   style={{ background: '#f0fdf4', borderColor: '#bbf7d0' }}
                 >
-                  <div className="small fw-bold text-success mb-1">
-                    <i className="fa-solid fa-microphone-lines me-1" /> คำบรรยาย (แตะปุ่มฟังซ้ำได้):
+                  <div className="fw-bold text-success mb-1" style={{ fontSize: '0.9em' }}>
+                    <i className="fa-solid fa-microphone-lines me-1" /> คำอธิบายสั้น (กดฟังเสียงได้):
                   </div>
-                  <p className="mb-2 small text-dark" style={{ lineHeight: 1.65 }}>
+                  <p className="mb-2 text-dark" style={{ lineHeight: 1.65, fontSize: '0.95em' }}>
                     &ldquo;{currentScene.displayText}&rdquo;
                   </p>
-                  <button
-                    type="button"
-                    onClick={() => playAudioForScene(currentScene)}
-                    className="btn btn-sm btn-outline-success rounded-pill px-3"
-                    style={{ fontSize: '.75rem' }}
-                  >
-                    <i className="fa-solid fa-rotate-right me-1" /> ฟังเสียงอธิบายบทนี้อีกครั้ง
-                  </button>
+                  <div className="d-flex gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => playAudioForScene(currentScene)}
+                      className="btn btn-sm btn-outline-success rounded-pill px-3"
+                      disabled={!voiceEnabled}
+                    >
+                      <i className="fa-solid fa-volume-high me-1" /> ฟังเสียงบทนี้
+                    </button>
+                    {guideMode === 'video' && (
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchMode('practice')}
+                        className="btn btn-sm btn-warning text-dark rounded-pill px-3 fw-bold"
+                      >
+                        👆 ลองแตะตามบทนี้
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {/* Actionable Steps */}
                 <h3 className="h6 fw-bold mb-2">ขั้นตอนการปฏิบัติ:</h3>
-                <ol className="ps-3 mb-3 small" style={{ lineHeight: 1.8 }}>
+                <ol className="ps-3 mb-3" style={{ lineHeight: 1.75, fontSize: '0.95em' }}>
                   {currentScene.steps.map((step, i) => (
                     <li key={i} className="mb-1">
                       {step}
@@ -809,7 +1243,10 @@ export default function VhvGuidePage() {
                   ))}
                 </ol>
 
-                <div className="alert alert-warning py-2 px-3 mb-0 small" style={{ borderRadius: 10 }}>
+                <div
+                  className="alert alert-warning py-2 px-3 mb-0"
+                  style={{ borderRadius: 10, fontSize: '0.9em' }}
+                >
                   <i className="fa-solid fa-lightbulb me-1" /> <strong>ข้อแนะนำ:</strong> {currentScene.tip}
                 </div>
               </div>
@@ -817,34 +1254,95 @@ export default function VhvGuidePage() {
           </div>
         </div>
 
-        {/* Chapter Playlist Selector */}
-        <div className="card border-0 shadow-sm" style={{ borderRadius: 18 }}>
+        {/* Chapter Playlist Selector (7 Chapters) */}
+        <div className="card border-0 shadow-sm mb-3" style={{ borderRadius: 18 }}>
           <div className="card-body p-3 p-md-4">
             <h2 className="h6 fw-bold mb-3">
               <i className="fa-solid fa-list-ol me-2 text-primary" />
-              สารบัญบทเรียนทั้งหมด (แตะเลือกบทที่ต้องการดูได้ทันที)
+              สารบัญบทเรียนทั้งหมด 7 บท (แตะเลือกหรือส่งลิงก์รายบทได้ทันที)
             </h2>
             <div className="row g-2">
-              {SCENES.map((scene, index) => {
+              {GUIDE_CHAPTERS.map((scene, index) => {
                 const active = index === currentIdx;
+                const practiced = completedChapters.has(scene.id);
                 return (
                   <div key={scene.id} className="col-12 col-md-6">
                     <button
                       type="button"
-                      onClick={() => handleSelectScene(index)}
+                      onClick={() => handleSelectScene(index, true)}
                       className={`w-100 text-start p-3 rounded-3 border d-flex align-items-center justify-content-between gap-2 ${
                         active ? 'border-primary bg-primary-subtle' : 'bg-white'
                       }`}
                       style={{ transition: 'all .15s' }}
                     >
                       <div>
-                        <div className="small fw-bold text-primary">{scene.badge}</div>
-                        <div className="fw-semibold small text-dark">{scene.title}</div>
+                        <div className="small fw-bold text-primary">
+                          {scene.badge}
+                          {practiced && (
+                            <span className="badge bg-success ms-2" style={{ fontSize: '.68rem' }}>
+                              ✓ ฝึกแล้ว
+                            </span>
+                          )}
+                        </div>
+                        <div className="fw-semibold text-dark" style={{ fontSize: `${0.9 * fontScaleObj.scale}rem` }}>
+                          {scene.title}
+                        </div>
                       </div>
                       <span className={`badge rounded-pill ${active ? 'bg-primary' : 'bg-light text-secondary border'}`}>
-                        {active ? 'กำลังเล่น' : 'ดูบทนี้'}
+                        {active ? 'กำลังดู' : 'ดูบทนี้'}
                       </span>
                     </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Quick Troubleshooting FAQ Card Section */}
+        <div className="card border-0 shadow-sm" style={{ borderRadius: 18 }}>
+          <div className="card-body p-3 p-md-4" style={{ fontSize: `${fontScaleObj.scale}rem` }}>
+            <h2 className="h6 fw-bold mb-1">
+              <i className="fa-solid fa-circle-question me-2 text-danger" />
+              ติดปัญหาตรงไหน? แก้ได้ใน 10 วินาที (FAQ)
+            </h2>
+            <p className="small text-muted mb-3">
+              รวมคำถามที่ อสม. เจอบ่อยระหว่างลงพื้นที่ แตะหัวข้อเพื่อดูวิธีแก้ไขทันที
+            </p>
+
+            <div className="d-flex flex-column gap-2">
+              {GUIDE_FAQS.map((faq) => {
+                const isOpen = openFaqId === faq.id;
+                const chapterIdx = resolveChapterIndex(faq.relatedChapterId, GUIDE_CHAPTERS);
+                return (
+                  <div key={faq.id} className="border rounded-3 overflow-hidden bg-white">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenFaqId(isOpen ? '' : faq.id)}
+                      className="w-100 text-start p-3 bg-light border-0 d-flex justify-content-between align-items-center gap-2 fw-bold text-dark"
+                      style={{ fontSize: '0.95em' }}
+                    >
+                      <span>{faq.question}</span>
+                      <i className={`fa-solid fa-chevron-${isOpen ? 'up' : 'down'} text-muted`} />
+                    </button>
+                    {isOpen && (
+                      <div className="p-3 border-top" style={{ fontSize: '0.92em' }}>
+                        <p className="mb-2 text-dark">{faq.answer}</p>
+                        <ol className="ps-3 mb-2" style={{ lineHeight: 1.7 }}>
+                          {faq.steps.map((st, idx) => (
+                            <li key={idx}>{st}</li>
+                          ))}
+                        </ol>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-primary rounded-pill fw-bold"
+                          onClick={() => handleSelectScene(chapterIdx, true)}
+                        >
+                          📖 เปิดคู่มือบทที่ {faq.relatedChapterId} →
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
