@@ -12,6 +12,8 @@ import RegisterScreeningPerson from '@/components/RegisterScreeningPerson';
 import TopBar from '@/components/TopBar';
 import CloseRightsReview from '@/components/CloseRightsReview';
 import AnnualHealthScreening2570Modal from '@/components/survey/AnnualHealthScreening2570Modal';
+import GuidedTour from '@/components/GuidedTour';
+import { GUIDED_TOURS } from '@/lib/guided-tour-config.mjs';
 
 import { searchScreeningPeople, maskedScreeningCid } from '@/lib/screening-search';
 
@@ -338,9 +340,16 @@ export default function ScreeningPage() {
                     ค้นหาผู้รับบริการ กดเปิดแบบฟอร์ม 22 หมวด บันทึกผล คำนวณรหัส PP Special และพิมพ์ใบคัดกรอง A4
                   </small>
                 </div>
-                <span className="badge bg-white text-primary fw-bold flex-shrink-0" style={{ fontSize: '.74rem' }}>
-                  22 หมวด
-                </span>
+                <div className="d-flex align-items-center gap-1 flex-shrink-0">
+                  <GuidedTour
+                    tourId="screening"
+                    steps={GUIDED_TOURS['screening']}
+                    enabled={isVhv}
+                  />
+                  <span className="badge bg-white text-primary fw-bold flex-shrink-0" style={{ fontSize: '.74rem' }}>
+                    22 หมวด
+                  </span>
+                </div>
               </div>
               <div className="card-body p-3">
                 {!isVhv && (
@@ -359,6 +368,7 @@ export default function ScreeningPage() {
                 )}
 
                 <form
+                  data-tour="screening-search"
                   onSubmit={(e) => {
                     e.preventDefault();
                     document.activeElement?.blur();
@@ -526,7 +536,7 @@ export default function ScreeningPage() {
                       </div>
                     ) : (
                       <div className="row g-2">
-                      {(annualData?.rows || []).map((p) => {
+                      {(annualData?.rows || []).map((p, idx) => {
                         const age = Number(p.profile?.age ?? p.age ?? 0);
                         const groupLabel =
                           age >= 60
@@ -578,6 +588,7 @@ export default function ScreeningPage() {
                                 </div>
                                 <button
                                   type="button"
+                                  data-tour={idx === 0 ? 'screening-open-2570' : undefined}
                                   className={`btn btn-sm fw-bold flex-shrink-0 px-3 ${
                                     p.screening?.screened ? 'btn-outline-primary' : 'btn-primary text-white'
                                   }`}

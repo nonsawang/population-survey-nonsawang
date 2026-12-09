@@ -14,6 +14,8 @@ import {
   evaluateFullScreening2570,
   buildScreening2570PrintHtml,
 } from '@/lib/health-screening-2570.mjs';
+import GuidedTour from '@/components/GuidedTour';
+import { GUIDED_TOURS } from '@/lib/guided-tour-config.mjs';
 
 const TABS = [
   { id: 'general', label: '1. ทั่วไป & ประวัติ', short: 'ประวัติ/12อาการ' },
@@ -709,6 +711,13 @@ export default function AnnualHealthScreening2570Modal({
             </div>
 
             <div className="d-flex align-items-center gap-1 flex-shrink-0">
+              <GuidedTour
+                tourId="screening-2570-modal"
+                steps={GUIDED_TOURS['screening-2570-modal']}
+                enabled={user?.role === 'vhv'}
+                triggerLabel="❓ สอนกด"
+                triggerClassName="btn btn-sm text-white border border-white border-opacity-50 fw-semibold rounded-pill px-2"
+              />
               <div ref={moreMenuRef} className="position-relative d-md-none">
                 <button
                   type="button"
@@ -2459,7 +2468,7 @@ export default function AnnualHealthScreening2570Modal({
               </div>
 
               <div className="d-flex flex-wrap justify-content-between gap-2">
-                <div className="d-flex gap-2">
+                <div className="d-flex gap-2" data-tour="screening-2570-stepper">
                   <button
                     type="button"
                     className="btn btn-outline-dark fw-bold"
@@ -2502,6 +2511,7 @@ export default function AnnualHealthScreening2570Modal({
                   {!readOnlyUser && (
                     <button
                       type="button"
+                      data-tour="screening-2570-save"
                       disabled={loading || saving}
                       className="btn btn-success fw-bold px-4 shadow-sm"
                       style={{ minHeight: 46, borderRadius: 12 }}
@@ -2521,7 +2531,7 @@ export default function AnnualHealthScreening2570Modal({
             </div>
 
             {/* Mobile 1-Row Stepper Footer */}
-            <div className="d-flex d-md-none align-items-center gap-2 w-100">
+            <div className="d-flex d-md-none align-items-center gap-2 w-100" data-tour="screening-2570-stepper">
               <button
                 type="button"
                 className="btn btn-light border fw-bold px-3 flex-shrink-0"
@@ -2534,6 +2544,7 @@ export default function AnnualHealthScreening2570Modal({
               {!isLastStep && !readOnlyUser && (
                 <button
                   type="button"
+                  data-tour="screening-2570-save"
                   disabled={loading || saving}
                   className="btn btn-outline-success fw-bold px-3 flex-shrink-0"
                   style={{ minHeight: 44, borderRadius: 12, fontSize: '.9rem' }}
@@ -2555,6 +2566,7 @@ export default function AnnualHealthScreening2570Modal({
               ) : !readOnlyUser ? (
                 <button
                   type="button"
+                  data-tour="screening-2570-save"
                   disabled={loading || saving}
                   className="btn btn-success fw-bold flex-grow-1 shadow-sm"
                   style={{ minHeight: 44, borderRadius: 12, fontSize: '.95rem' }}

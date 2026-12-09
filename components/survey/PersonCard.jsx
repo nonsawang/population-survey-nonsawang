@@ -404,6 +404,7 @@ export default function PersonCard({
           <div className="mt-3 pt-3 border-top fade-in">
             <div
               role="tablist"
+              data-tour="person-card-tabs"
               aria-label={`หมวดข้อมูลของ ${person.fullname}`}
               className="d-grid gap-1 p-1 rounded-4 mb-3"
               style={{

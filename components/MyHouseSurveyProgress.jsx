@@ -2,6 +2,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '@/lib/supabase';
+import GuidedTour from '@/components/GuidedTour';
+import { GUIDED_TOURS } from '@/lib/guided-tour-config.mjs';
 import {
   loadSurveyProgress,
   surveyHouses,
@@ -183,6 +185,7 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
         <>
           {/* 1. หัวหน้า /my-houses แบบกะทัดรัด 1 บล็อก เห็นการ์ดบ้านทันที */}
           <div
+            data-tour="my-houses-summary"
             className="card bg-white mb-3"
             style={{
               borderRadius: 16,
@@ -191,11 +194,16 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
             }}
           >
             <div className="card-body p-3 d-flex flex-column gap-2">
-              <div className="d-flex justify-content-between align-items-center gap-2">
+              <div className="d-flex justify-content-between align-items-center gap-2 flex-wrap">
                 <span className="fw-bold text-dark" style={{ fontSize: '1rem' }}>
                   บ้านของฉัน ({houseCounts.total} หลัง)
                 </span>
                 <div className="d-flex align-items-center gap-2">
+                  <GuidedTour
+                    tourId="my-houses"
+                    steps={GUIDED_TOURS['my-houses']}
+                    enabled={user?.role === 'vhv' && !busy}
+                  />
                   <span className="fw-bold" style={{ fontSize: '.86rem', color: '#047857' }}>
                     เสร็จ {houseCounts.complete}/{houseCounts.total} ({houseCounts.pct}%)
                   </span>
@@ -322,6 +330,7 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
                     <button
                       key={item.key}
                       type="button"
+                      data-tour={item.key === 'pending' ? 'my-houses-pending' : undefined}
                       aria-pressed={active}
                       onClick={() => {
                         setFilter(item.key);
@@ -371,7 +380,7 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
           ) : (
             <>
               <div className="d-flex flex-column gap-2 mb-3">
-                {visible.slice((current - 1) * 20, current * 20).map((h) => {
+                {visible.slice((current - 1) * 20, current * 20).map((h, idx) => {
                   const pendingMembers = h.members.filter((p) => p.status !== 'complete');
                   const firstPendingId = pendingMembers[0]?.person_id;
                   const targetUrl = surveyLink(h.moo, h.house, firstPendingId);
@@ -455,13 +464,18 @@ export default function MyHouseSurveyProgress({ user, refreshKey }) {
                     <Link
                       key={h.key}
                       href={targetUrl}
+                      data-tour={idx === 0 ? 'my-houses-card' : undefined}
                       className="text-decoration-none d-block"
                       style={cardStyle}
                     >
                       {cardBody}
                     </Link>
                   ) : (
-                    <article key={h.key} style={cardStyle}>
+                    <article
+                      key={h.key}
+                      data-tour={idx === 0 ? 'my-houses-card' : undefined}
+                      style={cardStyle}
+                    >
                       {cardBody}
                     </article>
                   );

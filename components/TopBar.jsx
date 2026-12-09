@@ -128,7 +128,7 @@ export default function TopBar() {
         </header>
 
         {/* Bottom Bar 4 ปุ่มสำหรับ อสม. บนมือถือ (ทางเลือกที่ 1) */}
-        <nav className="vhv-bottom-nav d-lg-none" aria-label="เมนูหลัก อสม.">
+        <nav className="vhv-bottom-nav d-lg-none" data-tour="vhv-bottom-nav" aria-label="เมนูหลัก อสม.">
           {VHV_MAIN_LINKS.map(([href, label, icon]) => {
             const active = pathname === href.split('?')[0];
             return (

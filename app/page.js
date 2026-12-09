@@ -19,6 +19,8 @@ import { getSwal, swal, Toast, showLoading, closeLoading } from '@/lib/survey-fe
 import { surveyErrorMessage } from '@/lib/survey-errors.mjs';
 import { loadSurveyProgress, inProgressScope } from '@/lib/survey-progress.mjs';
 import { mapHouseDuplicatesByDupId } from '@/lib/person-duplicate-merge.mjs';
+import GuidedTour from '@/components/GuidedTour';
+import { GUIDED_TOURS } from '@/lib/guided-tour-config.mjs';
 
 export default function SurveyPage() {
   const { user, loading } = useAuth();
@@ -928,7 +930,14 @@ const submitVhvChange = async () => {
               </div>
             </div>
 
-            <div ref={houseMenuRef} className="position-relative" style={{ flexShrink: 0 }}>
+            <div className="d-flex align-items-center gap-1" style={{ flexShrink: 0 }}>
+              <GuidedTour
+                tourId="survey-house"
+                steps={GUIDED_TOURS['survey-house']}
+                enabled={isVhv && Array.isArray(results) && results.length > 0}
+                triggerLabel="❓ สอนกด"
+              />
+              <div ref={houseMenuRef} className="position-relative" style={{ flexShrink: 0 }}>
               <button
                 type="button"
                 onClick={() => setHouseMenuOpen((v) => !v)}
@@ -985,6 +994,7 @@ const submitVhvChange = async () => {
                   </button>
                 </div>
               )}
+            </div>
             </div>
           </div>
         </div>
@@ -1194,7 +1204,11 @@ const submitVhvChange = async () => {
               <>
                 {/* แถวพิกัด GPS แบบกะทัดรัด 1 บรรทัดสำหรับ อสม. */}
                 {results.some((p) => p.latitude !== null && p.longitude !== null) ? (
-                  <div className="card bg-white mb-3" style={{ borderRadius: 14, border: '1px solid #e2e8f0' }}>
+                  <div
+                    data-tour="survey-gps-btn"
+                    className="card bg-white mb-3"
+                    style={{ borderRadius: 14, border: '1px solid #e2e8f0' }}
+                  >
                     <div className="card-body py-2 px-3 d-flex align-items-center justify-content-between gap-2 flex-wrap">
                       <div className="d-flex align-items-center gap-2 fw-semibold" style={{ fontSize: '.88rem', color: '#047857' }}>
                         <span style={{ width: 9, height: 9, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
@@ -1226,6 +1240,7 @@ const submitVhvChange = async () => {
                 ) : (
                   <button
                     type="button"
+                    data-tour="survey-gps-btn"
                     onClick={handleSaveGPS}
                     disabled={savingGps}
                     className="btn btn-primary w-100 fw-bold d-flex align-items-center justify-content-center shadow-sm mb-3"
@@ -1269,6 +1284,7 @@ const submitVhvChange = async () => {
                 <div className="mt-3 pt-2">
                   <button
                     type="button"
+                    data-tour="survey-add-person"
                     onClick={() => openAddModal(house, moo, results[0]?.vhv || 'ไม่ระบุ')}
                     className="btn btn-outline-primary bg-white w-100 dashed-border fw-bold"
                     style={{ minHeight: 46, fontSize: '.95rem', borderRadius: 14 }}
