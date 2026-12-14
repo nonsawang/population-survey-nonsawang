@@ -12,6 +12,7 @@ import RegisterScreeningPerson from '@/components/RegisterScreeningPerson';
 import TopBar from '@/components/TopBar';
 import CloseRightsReview from '@/components/CloseRightsReview';
 import AnnualHealthScreening2570Modal from '@/components/survey/AnnualHealthScreening2570Modal';
+import Screening2570HosxpQueue from '@/components/Screening2570HosxpQueue';
 import GuidedTour from '@/components/GuidedTour';
 import { GUIDED_TOURS } from '@/lib/guided-tour-config.mjs';
 
@@ -29,6 +30,7 @@ export default function ScreeningPage() {
   const router = useRouter();
   const [registerOpen,setRegisterOpen]=useState(false);
   const [currentKPI, setCurrentKPI] = useState('ANNUAL2570');
+  const [annualView, setAnnualView] = useState('search');
   const [annualModalPerson, setAnnualModalPerson] = useState(null);
   const [annualQuery, setAnnualQuery] = useState('');
   const [annualMoo, setAnnualMoo] = useState('');
@@ -312,6 +314,41 @@ export default function ScreeningPage() {
 
         {(isVhv || currentKPI === 'ANNUAL2570') && (
           <div className="fade-in">
+            {!isVhv && (
+              <div className="d-flex flex-wrap gap-2 mb-3">
+                <button
+                  type="button"
+                  onClick={() => setAnnualView('search')}
+                  className={`btn btn-sm rounded-pill px-3 fw-bold ${
+                    annualView === 'search'
+                      ? 'btn-primary text-white shadow-sm'
+                      : 'btn-outline-primary bg-white'
+                  }`}
+                >
+                  🔍 ค้นหา &amp; บันทึกคัดกรอง 2570
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnnualView('hosxp_queue')}
+                  className={`btn btn-sm rounded-pill px-3 fw-bold ${
+                    annualView === 'hosxp_queue'
+                      ? 'btn-success text-white shadow-sm'
+                      : 'btn-outline-success bg-white'
+                  }`}
+                >
+                  🏥 คิวตรวจ &amp; ส่งออก HOSxP (รหัส 1B / DMHT)
+                </button>
+              </div>
+            )}
+
+            {!isVhv && annualView === 'hosxp_queue' ? (
+              <Screening2570HosxpQueue
+                user={user}
+                refreshKey={annualRefresh}
+                onOpenPerson={(item) => setAnnualModalPerson(item)}
+              />
+            ) : (
+              <>
             {annualSearched && annualData?.stats && (
               <div className="row text-center g-2 mb-3">
                 {[
@@ -629,6 +666,8 @@ export default function ScreeningPage() {
                 )}
               </div>
             </div>
+              </>
+            )}
           </div>
         )}
 

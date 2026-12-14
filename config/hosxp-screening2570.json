@@ -1,0 +1,23 @@
+{
+  "mappingVersion": "screening2570-20261214",
+  "fiscalYear": 2570,
+  "fiscalStart": "2026-10-01",
+  "fiscalEnd": "2027-09-30",
+  "mapping": {
+    "department": "048",
+    "departmentName": "ฝ่ายส่งเสริมสุขภาพ",
+    "specialty": "15",
+    "specialtyName": "อื่นๆ",
+    "doctor": "0029",
+    "doctorName": "กฤตพล",
+    "diagnosis": "Z018",
+    "pttypeFallback": "PP",
+    "pttypePolicy": "patient_or_fallback",
+    "servicePlaceTypeId": 2,
+    "destHospcode": "05080",
+    "chiefComplaint": "คัดกรองภาวะสุขภาพประจำปี 2570",
+    "writeFbs": false,
+    "existingVisitPolicy": "new_visit_strict",
+    "duplicatePpPolicy": "skip_existing_codes"
+  }
+}
