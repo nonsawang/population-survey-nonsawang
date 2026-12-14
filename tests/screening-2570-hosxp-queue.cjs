@@ -22,6 +22,7 @@ function stripModuleSyntax(src) {
     'lib/screening-2570-hosxp.mjs',
     'app/api/health-screening-2570/hosxp-queue/route.js',
     'components/Screening2570HosxpQueue.jsx',
+    'app/hosxp-review/page.js',
     'app/screening/page.js',
   ]) {
     assert.doesNotThrow(

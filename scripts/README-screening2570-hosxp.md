@@ -6,7 +6,7 @@
 
 ## 1. ภาพรวมความปลอดภัย (Safety Design)
 
-- **Explicit Approval Only**: ตัวเชื่อมจะดึงเฉพาะรายชื่อที่เจ้าหน้าที่กด **"🚀 อนุมัติส่ง LAN"** ในหน้าเว็บ `/screening` แล้วเท่านั้น (`status = approved_for_lan`) และปฏิเสธรหัสชั่วคราว `P-...` หรือเลขบัตรประชาชนไม่ครบ/ไม่ถูกหลักเกณฑ์ตั้งแต่หน้าเว็บ
+- **Explicit Approval Only**: ตัวเชื่อมจะดึงเฉพาะรายชื่อที่เจ้าหน้าที่กด **"🚀 อนุมัติส่ง LAN"** ในหน้า **ตรวจสอบก่อนส่ง HOSxP** → แท็บ **คัดกรอง 2570 (1B / DMHT)** (`/hosxp-review#screening-2570`) แล้วเท่านั้น (`status = approved_for_lan`) และปฏิเสธรหัสชั่วคราว `P-...` หรือเลขบัตรประชาชนไม่ครบ/ไม่ถูกหลักเกณฑ์ตั้งแต่หน้าเว็บ
 - **Strict Identity Guard & Row Lock**: ใน HOSxP จะล็อกแถว `patient` และ `person` ด้วย `CID` (`FOR UPDATE`), ตรวจชื่อ–นามสกุล วันเกิด และ `HN` ตรงกัน 1:1, ตรวจสถานะไม่เสียชีวิต/ไม่จำหน่าย
 - **Duplicate `pp_special` Protection**: ตรวจรหัส `1B` ที่มีอยู่แล้วใน HOSxP ตลอดปีงบประมาณ 2570 โดย JOIN `pp_special -> ovst -> pp_special_type` (เพราะใน HOSxP จริงบางรายการไม่ได้เก็บ `pp_special_code` ไว้ในตาราง `pp_special` โดยตรง) และข้ามรหัสที่มีแล้ว (โหมด `skip_existing_codes`)
 - **Write Gate 3 ชั้น**: ค่าเริ่มต้นเป็นโหมดอ่านอย่างเดียว (`dry_run`) หากจะเขียนจริงต้องครบทั้ง `HOSXP_IMPORT_ENABLED=true` ใน `.env.sync`, แฟล็ก `--write`, แฟล็ก `--confirm-screening2570-write` และติดตั้งตาราง Ledger แล้ว
