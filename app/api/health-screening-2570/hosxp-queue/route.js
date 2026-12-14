@@ -183,6 +183,8 @@ export async function GET(request) {
           errorMessage: parsed?.errorMessage || '',
           writtenCodes: Array.isArray(parsed?.writtenCodes) ? parsed.writtenCodes : [],
           skippedCodes: Array.isArray(parsed?.skippedCodes) ? parsed.skippedCodes : [],
+          dmhtStatus: parsed?.dmhtStatus || '',
+          dmhtHeadId: parsed?.dmhtHeadId ?? null,
         });
       }
     }

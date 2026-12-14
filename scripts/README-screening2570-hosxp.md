@@ -57,6 +57,11 @@ node scripts/hosxp-screening2570-import.cjs --all-approved --limit=5 --write --c
 - เมื่อเจ้าหน้าที่กด **`🚀 อนุมัติส่ง LAN`** บนหน้า `/hosxp-review#screening-2570` เครื่อง LAN จะดึงคิวไปลง HOSxP อัตโนมัติ (รอบละไม่เกิน 5 คน) โดยไม่ต้องตั้ง `HOSXP_IMPORT_ENABLED=true` ทิ้งไว้สำหรับสคริปต์รันมือ
 - สามารถตรวจสอบผลลัพธ์ของทุกรอบได้ที่ [lan-runtime/auto.log](file:///c:/Users/tie_k/population-survey-nonsawang/lan-runtime/auto.log) (มองหาฟิลด์ `s2570_imported` / `s2570_conflicts`) และสามารถหยุดชั่วคราวได้ตลอดเวลาด้วยการเพิ่ม `"screening2570Enabled": false` ใน [lan-runtime/auto.json](file:///c:/Users/tie_k/population-survey-nonsawang/lan-runtime/auto.json)
 
+### ขั้นที่ 5: การเขียนคัดกรอง DM/HT บัญชี 1 / PCU อัตโนมัติ (ระยะที่ 3)
+- เมื่อ `"writeDmht": true` (ค่าเริ่มต้นใน [config/hosxp-screening2570.json](file:///c:/Users/tie_k/population-survey-nonsawang/config/hosxp-screening2570.json)) ตัวเชื่อมจะบันทึกข้อมูลคัดกรอง DM/HT สำหรับผู้รับบริการอายุ **35 ปีขึ้นไป** ที่มีค่าความดัน (BP) หรือน้ำตาล (DTX) เข้าตาราง `person_dmht_screen_summary`, `person_dmht_risk_screen_head`, `person_dmht_nhso_screen`, `person_ht_risk_bp_screen` และ `person_dm_fgc_screen` ใน Transaction เดียวกัน
+- หากผู้รับบริการรายนั้นมีบันทึกคัดกรอง DM/HT ปีงบ 2570 ใน HOSxP อยู่แล้ว (`last_screen_datetime` ไม่ว่าง หรือมีหัวใบคัดกรองแล้ว) ระบบจะ **ข้ามอัตโนมัติ** (`dmhtStatus: skipped_already_screened`) โดยไม่เขียนทับข้อมูลเดิมใน HOSxP
+- สามารถปิดเฉพาะส่วน DM/HT ได้ตลอดเวลาด้วยการเปลี่ยน `"writeDmht": false` ใน [config/hosxp-screening2570.json](file:///c:/Users/tie_k/population-survey-nonsawang/config/hosxp-screening2570.json)
+
 ---
 
 ## 4. หมายเหตุเฉพาะของชุดรหัสใน HOSxP รพ.สต.บ้านโนนสว่าง

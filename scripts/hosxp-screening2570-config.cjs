@@ -81,6 +81,9 @@ function validateConfig(cfg) {
   if (typeof m.writeFbs !== 'boolean') {
     throw new Error('SCREENING2570_CONFIG_INVALID');
   }
+  if (typeof m.writeDmht !== 'boolean') {
+    throw new Error('SCREENING2570_CONFIG_INVALID');
+  }
   if (!['patient_or_fallback', 'fixed_fallback'].includes(m.pttypePolicy)) {
     throw new Error('SCREENING2570_CONFIG_INVALID');
   }

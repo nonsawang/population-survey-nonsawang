@@ -132,6 +132,27 @@ function makeFakeMysql({
         return [[{ y: 50, m: 2, d: 3 }]];
       }
 
+      if (sql.startsWith('SELECT person_dmht_screen_summary_id,last_screen_datetime FROM person_dmht_screen_summary')) {
+        const list = (current.person_dmht_screen_summary || []).filter(
+          (r) => Number(r.person_id) === Number(args[0]) && Number(r.bdg_year) === Number(args[1])
+        );
+        return [list];
+      }
+      if (sql.startsWith('SELECT person_dmht_nhso_screen_id FROM person_dmht_nhso_screen')) {
+        const list = (current.person_dmht_nhso_screen || []).filter(
+          (r) => Number(r.person_dmht_screen_summary_id) === Number(args[0])
+        );
+        return [list];
+      }
+      if (sql.startsWith('SELECT person_dmht_risk_screen_head_id,person_dmht_screen_summary_id FROM person_dmht_risk_screen_head')) {
+        const list = (current.person_dmht_risk_screen_head || []).filter(
+          (r) =>
+            Number(r.person_dmht_risk_screen_head_id) === Number(args[0]) &&
+            Number(r.person_dmht_screen_summary_id) === Number(args[1])
+        );
+        return [list];
+      }
+
       if (sql.startsWith('INSERT INTO')) {
         const table = sql.match(/`([^`]+)`/)[1];
         if (table === failTable) throw new Error('INJECTED_FAILURE_' + table);
@@ -197,6 +218,7 @@ function makeFakeMysql({
   for (const cjsFile of [
     'scripts/hosxp-screening2570-config.cjs',
     'scripts/hosxp-screening2570-preflight.cjs',
+    'scripts/hosxp-screening2570-dmht.cjs',
     'scripts/hosxp-screening2570-writer.cjs',
     'scripts/hosxp-screening2570-import.cjs',
     'scripts/hosxp-screening2570-auto.cjs',
@@ -774,6 +796,8 @@ function makeFakeMysql({
   assert.equal(ackSynced.status, 'synced');
   assert.equal(ackSynced.source, 'lan_auto');
   assert.deepEqual(ackSynced.writtenCodes, ['1B509', '1B600']);
+  assert.equal(ackSynced.dmhtStatus, 'written');
+  assert.ok(ackSynced.dmhtHeadId > 0);
   assert.equal(ackConflict.status, 'lan_conflict');
   assert.equal(ackConflict.errorCode, 'SOURCE_EDITED_AFTER_APPROVAL');
 

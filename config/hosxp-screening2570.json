@@ -17,6 +17,7 @@
     "destHospcode": "05080",
     "chiefComplaint": "คัดกรองภาวะสุขภาพประจำปี 2570",
     "writeFbs": false,
+    "writeDmht": true,
     "existingVisitPolicy": "new_visit_strict",
     "duplicatePpPolicy": "skip_existing_codes"
   }

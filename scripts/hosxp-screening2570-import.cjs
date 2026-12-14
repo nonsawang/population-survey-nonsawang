@@ -15,6 +15,7 @@ const {
   targetCheck,
   writeScreening2570,
 } = require('./hosxp-screening2570-writer.cjs');
+const { buildDmhtPayload } = require('./hosxp-screening2570-dmht.cjs');
 
 const CONFLICT_LABELS_TH = Object.freeze({
   SOURCE_EDITED_AFTER_APPROVAL:
@@ -102,7 +103,9 @@ function computeAgeYears(birthDate, screenDate) {
   const ref = /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : new Date().toISOString().slice(0, 10);
   const by = Number(b.slice(0, 4));
   const ry = Number(ref.slice(0, 4));
-  return Math.max(0, ry - by);
+  let age = ry - by;
+  if (ref.slice(5, 10) < b.slice(5, 10)) age -= 1;
+  return Math.max(0, age);
 }
 
 async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = {}) {
@@ -308,6 +311,8 @@ async function acknowledgeOutcome(source, outcome) {
       visitMode: outcome.visitMode || 'new_visit',
       writtenCodes: Array.isArray(outcome.writtenCodes) ? outcome.writtenCodes : [],
       skippedCodes: Array.isArray(outcome.skippedCodes) ? outcome.skippedCodes : [],
+      dmhtStatus: outcome.dmhtStatus || '',
+      dmhtHeadId: outcome.dmhtHeadId ?? null,
       importedAt: outcome.importedAt || '',
       note: outcome.note || '',
     };
@@ -497,6 +502,15 @@ async function runImport(config, args = process.argv, deps = {}) {
             errorCode: check.status,
           });
         } else {
+          const dmhtPreview = buildDmhtPayload({
+            formData: c.record?.form_data || {},
+            vitals: c.vitals,
+            ageYears: computeAgeYears(c.person?.birth_date, c.screenDate),
+            sex: String(c.person?.title || '').startsWith('นาย') ? '1' : '2',
+            screenDate: c.screenDate,
+            time: stamp().time,
+            cfg,
+          });
           report.results.push({
             personId: c.personId,
             screenDate: c.screenDate,
@@ -505,6 +519,8 @@ async function runImport(config, args = process.argv, deps = {}) {
             codesToInsert: check.codesToInsert,
             skippedCodes: check.skippedCodes,
             vitalsFields: Object.keys(c.vitals || {}),
+            dmhtEligible: Boolean(dmhtPreview.eligible),
+            dmhtReason: dmhtPreview.eligible ? 'eligible' : dmhtPreview.reason,
           });
         }
         continue;
@@ -531,6 +547,7 @@ async function runImport(config, args = process.argv, deps = {}) {
           screenDate: c.screenDate,
           hosxpPpCodes: c.hosxpPpCodes,
           vitals: c.vitals,
+          formData: c.record?.form_data || {},
           outlierIssues: c.outlierIssues,
           snapshot: c.snapshot,
           revalidate,
@@ -543,6 +560,8 @@ async function runImport(config, args = process.argv, deps = {}) {
           hosxpVn: ledger.vn,
           writtenCodes: ledger.writtenCodes,
           skippedCodes: ledger.skippedCodes,
+          dmhtStatus: ledger.dmhtStatus,
+          dmhtHeadId: ledger.dmhtHeadId,
           visitMode: ledger.visit_mode,
           importedAt: ledger.imported_at,
         });
@@ -555,6 +574,8 @@ async function runImport(config, args = process.argv, deps = {}) {
           visitMode: ledger.visit_mode,
           writtenCodes: ledger.writtenCodes,
           skippedCodes: ledger.skippedCodes,
+          dmhtStatus: ledger.dmhtStatus,
+          dmhtHeadId: ledger.dmhtHeadId,
           replayed: Boolean(ledger.replayed),
         });
       } catch (err) {

@@ -1,6 +1,7 @@
 const { randomUUID, createHash } = require('node:crypto');
 const { retryDeadlock } = require('./hosxp-deadlock-retry.cjs');
 const defaultCfg = require('./hosxp-screening2570-config.cjs');
+const { buildDmhtPayload, writeDmhtInTransaction } = require('./hosxp-screening2570-dmht.cjs');
 
 const POLICY = 'screening2570-visit-20261214';
 
@@ -256,7 +257,7 @@ async function targetCheck(
   }
 
   const [persons] = await db.execute(
-    'SELECT person_id,patient_hn,death,person_discharge_id,fname,lname,birthdate FROM person WHERE cid=? LIMIT 2',
+    'SELECT person_id,patient_hn,death,person_discharge_id,fname,lname,birthdate,village_id,house_id FROM person WHERE cid=? LIMIT 2',
     [cid]
   );
   if (persons.length !== 1) {
@@ -351,6 +352,8 @@ async function targetCheck(
     status: 'READY_TO_IMPORT',
     hn: patient.hn,
     hosxpPersonId: target.person_id,
+    villageId: target.village_id ?? null,
+    houseId: target.house_id ?? null,
     patient,
     visitMode,
     attachVn,
@@ -458,6 +461,7 @@ async function writeScreening2570Attempt(
     screenDate,
     hosxpPpCodes,
     vitals = {},
+    formData = null,
     outlierIssues = [],
     snapshot = null,
     revalidate = async () => {},
@@ -541,6 +545,8 @@ async function writeScreening2570Attempt(
     }
 
     let vn;
+    let seqNumber = null;
+    let ageYears = null;
     if (check.visitMode === 'new_visit') {
       const right = await resolvePttype(db, check.patient.pttype, cfg);
       vn = vnFor(screenDate, at.time);
@@ -548,7 +554,7 @@ async function writeScreening2570Attempt(
       if (Number(exists.n)) fail('VN_COLLISION_RETRY');
 
       const diagNumber = await serial(db, 'ovst_diag_id');
-      const seqNumber = await serial(db, 'ovst_seq_id');
+      seqNumber = await serial(db, 'ovst_seq_id');
       const [[age]] = await db.execute(
         'SELECT TIMESTAMPDIFF(YEAR,?,?) y,TIMESTAMPDIFF(MONTH,?,?) % 12 m,DATEDIFF(?,DATE_ADD(?,INTERVAL TIMESTAMPDIFF(MONTH,?,?) MONTH)) d',
         [
@@ -563,6 +569,7 @@ async function writeScreening2570Attempt(
         ]
       );
       if (Number(age.y) < 0) fail('INVALID_BIRTH_DATE');
+      ageYears = Number(age.y);
 
       const common = { vn, hn: check.hn, vstdate: screenDate, vsttime: at.time };
       await insert(db, 'ovst', {
@@ -632,6 +639,13 @@ async function writeScreening2570Attempt(
       });
     } else {
       vn = check.attachVn;
+      if (formData && cfg.mapping.writeDmht) {
+        const [[ageRow]] = await db.execute('SELECT TIMESTAMPDIFF(YEAR,?,?) y', [
+          check.patient.birthday,
+          screenDate,
+        ]);
+        ageYears = Number(ageRow?.y);
+      }
     }
 
     for (const { code, typeId } of resolvedCodes) {
@@ -647,6 +661,31 @@ async function writeScreening2570Attempt(
         dest_hospcode: cfg.mapping.destHospcode,
         entry_datetime: `${screenDate} ${at.time}`,
         hos_guid: guid(),
+      });
+    }
+
+    let dmhtResult = { dmhtStatus: 'not_requested', dmhtSummaryId: null, dmhtHeadId: null };
+    if (formData && cfg.mapping.writeDmht) {
+      const dmhtPayload = buildDmhtPayload({
+        formData,
+        vitals,
+        ageYears,
+        sex: check.patient.sex,
+        screenDate,
+        time: at.time,
+        cfg,
+      });
+      dmhtResult = await writeDmhtInTransaction(db, {
+        hosxpPersonId: check.hosxpPersonId,
+        cid: check.patient.cid,
+        villageId: check.villageId,
+        houseId: check.houseId,
+        seqId: seqNumber,
+        fiscalYear: cfg.fiscalYear,
+        payload: dmhtPayload,
+        serialFn: serial,
+        insertFn: insert,
+        guidFn: guid,
       });
     }
 
@@ -675,6 +714,8 @@ async function writeScreening2570Attempt(
       ...ledger,
       writtenCodes: check.codesToInsert,
       skippedCodes: check.skippedCodes,
+      dmhtStatus: dmhtResult.dmhtStatus,
+      dmhtHeadId: dmhtResult.dmhtHeadId,
       replayed: false,
     };
   } finally {

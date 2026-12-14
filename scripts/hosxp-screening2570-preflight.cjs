@@ -20,6 +20,11 @@ const REQUIRED_TABLES = Object.freeze([
   'pp_special',
   'pp_special_type',
   'serial',
+  'person_dmht_screen_summary',
+  'person_dmht_risk_screen_head',
+  'person_dmht_nhso_screen',
+  'person_ht_risk_bp_screen',
+  'person_dm_fgc_screen',
 ]);
 
 const REQUIRED_OPDSCREEN_COLUMNS = Object.freeze([
@@ -60,6 +65,11 @@ const REQUIRED_SERIALS = Object.freeze([
   'pp_special_id',
   'ovst_diag_id',
   'ovst_seq_id',
+  'person_dmht_screen_summary_id',
+  'person_dmht_risk_screen_head_id',
+  'person_dmht_nhso_screen_id',
+  'person_ht_risk_bp_screen_id',
+  'person_dm_fgc_screen_id',
 ]);
 
 function verify(catalog) {

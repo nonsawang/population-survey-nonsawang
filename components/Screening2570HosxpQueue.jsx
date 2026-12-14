@@ -800,6 +800,14 @@ export default function Screening2570HosxpQueue({ user, refreshKey = 0, onOpenPe
                               >
                                 🤖 LAN นำเข้า
                               </span>
+                              {item.syncInfo.dmhtStatus === 'written' && (
+                                <span
+                                  className="badge bg-success-subtle text-success border border-success-subtle rounded-pill"
+                                  style={{ fontSize: '.68rem' }}
+                                >
+                                  🩺 DM/HT บัญชี 1
+                                </span>
+                              )}
                               {item.syncInfo.writtenCodes?.length > 0 && (
                                 <span className="text-muted" style={{ fontSize: '.7rem' }}>
                                   เข้า 1B: {item.syncInfo.writtenCodes.length} รหัส
