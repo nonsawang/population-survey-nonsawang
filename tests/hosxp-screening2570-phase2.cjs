@@ -184,6 +184,7 @@ function makeFakeMysql({
 (async () => {
   // 1. Parse & Syntax checks
   for (const file of [
+    'lib/health-screening-2570.mjs',
     'lib/screening-2570-hosxp.mjs',
     'app/api/health-screening-2570/hosxp-queue/route.js',
     'components/Screening2570HosxpQueue.jsx',
@@ -211,10 +212,38 @@ function makeFakeMysql({
   );
   const cfgCjs = require('../scripts/hosxp-screening2570-config.cjs');
 
-  assert.equal(hosxpEsm.ALL_SCREENING_2570_HOSXP_PP_CODES.length, 59);
+  assert.equal(hosxpEsm.ALL_SCREENING_2570_HOSXP_PP_CODES.length, 61);
   assert.deepEqual([...hosxpEsm.ALL_SCREENING_2570_HOSXP_PP_CODES], [...cfgCjs.ALL_HOSXP_PP_CODES]);
+  assert.ok(cfgCjs.ALL_HOSXP_PP_CODES.includes('1B0030'));
+  assert.ok(cfgCjs.ALL_HOSXP_PP_CODES.includes('1B0031'));
   assert.ok(!cfgCjs.ALL_HOSXP_PP_CODES.includes('1B50'));
   assert.ok(cfgCjs.ALL_HOSXP_PP_CODES.includes('1B509'));
+
+  // Breast cancer 1B0030 / 1B0031 evaluation
+  assert.equal(screenMod.evaluateBreastCancer({ result: 'normal' }).code, '1B0030');
+  assert.equal(screenMod.evaluateBreastCancer({ result: 'abnormal' }).code, '1B0031');
+  assert.equal(screenMod.evaluateBreastCancer({ result: '' }).code, null);
+  const female36Eval = screenMod.evaluateFullScreening2570(
+    { s5: { result: 'normal' }, s8: { status: 'never' }, s9: { status: 'never' } },
+    { title: 'นาง', fname: 'หญิง', lname: 'ดี', birthDate: '1990-01-01', age: 36 }
+  );
+  assert.ok(female36Eval.ppSpecialCodes.includes('1B0030'));
+  const female36AbnEval = screenMod.evaluateFullScreening2570(
+    { s5: { result: 'abnormal' }, s8: { status: 'never' }, s9: { status: 'never' } },
+    { title: 'นาง', fname: 'หญิง', lname: 'ดี', birthDate: '1990-01-01', age: 36 }
+  );
+  assert.ok(female36AbnEval.ppSpecialCodes.includes('1B0031'));
+  const female36EmptyEval = screenMod.evaluateFullScreening2570(
+    { s5: { result: '' }, s8: { status: 'never' }, s9: { status: 'never' } },
+    { title: 'นาง', fname: 'หญิง', lname: 'ดี', birthDate: '1990-01-01', age: 36 }
+  );
+  assert.ok(!female36EmptyEval.ppSpecialCodes.includes('1B0030'));
+  assert.ok(!female36EmptyEval.ppSpecialCodes.includes('1B0031'));
+  const male36Eval = screenMod.evaluateFullScreening2570(
+    { s5: { result: 'normal' }, s8: { status: 'never' }, s9: { status: 'never' } },
+    { title: 'นาย', fname: 'ชาย', lname: 'ดี', birthDate: '1990-01-01', age: 36 }
+  );
+  assert.ok(!male36Eval.ppSpecialCodes.includes('1B0030'));
 
   const normWithSub = cfgCjs.normalizePpCodesForHosxp(['1B50', '1B501', '1B530', ' 1B501 ']);
   assert.deepEqual(normWithSub.hosxpCodes, ['1B501', '1B530']);
@@ -232,7 +261,7 @@ function makeFakeMysql({
     department: [{ department: 'ฝ่ายส่งเสริมสุขภาพ' }],
     specialty: [{ name: 'อื่น ๆ' }],
     doctor: [{ name: 'กฤตพล', active: 'Y' }],
-    diagnosis: [{ code: 'Z018' }],
+    diagnosis: [{ code: 'Z000' }],
     pttype: [{ pttype: 'PP', isuse: 'Y' }],
     servicePlace: [{ pp_special_service_place_type_id: 2 }],
     serials: preflight.REQUIRED_SERIALS.map((name) => ({ name, serial_no: 500 })),
@@ -250,7 +279,7 @@ function makeFakeMysql({
   assert.equal(vNoLedger.catalogVerified, true);
   assert.equal(vNoLedger.ledgerInstalled, false);
   assert.equal(vNoLedger.readyToWrite, false);
-  assert.equal(vNoLedger.ppCodesSummary.active, 59);
+  assert.equal(vNoLedger.ppCodesSummary.active, 61);
 
   const vReady = preflight.verify({
     ...baseCatalog,
@@ -308,6 +337,8 @@ function makeFakeMysql({
       s1: { weightKg: '65', heightCm: '170', waistCm: '84' },
       s2: { sbp1: '145', dbp1: '92', pulse1: '78', sbp2: '132', dbp2: '82', pulse2: '74' },
       s3: { fastingType: 'fasting', dtxMgDl: '98' },
+      s8: { status: 'never' },
+      s9: { status: 'never' },
     },
     null,
     { age: 50, writeFbs: false }
@@ -321,7 +352,19 @@ function makeFakeMysql({
     bps: 132,
     bpd: 82,
     pulse: 74,
+    smoking_type_id: 1,
+    drinking_type_id: 1,
   });
+
+  assert.deepEqual(
+    writer.extractOpdscreenVitals({ s8: { status: 'current' }, s9: { status: 'current' } }).vitals,
+    { smoking_type_id: 2, drinking_type_id: 2 }
+  );
+  assert.deepEqual(
+    writer.extractOpdscreenVitals({ s8: { status: 'quit' }, s9: { status: 'quit_1y' } }).vitals,
+    { smoking_type_id: 3, drinking_type_id: 3 }
+  );
+  assert.deepEqual(writer.extractOpdscreenVitals({ s8: { status: '' }, s9: {} }).vitals, {});
 
   const vitalsWithFbs = writer.extractOpdscreenVitals(
     { s3: { fastingType: 'fasting', dtxMgDl: '98' } },
@@ -380,10 +423,13 @@ function makeFakeMysql({
   assert.equal(ledger1.visit_mode, 'new_visit');
   assert.deepEqual(ledger1.writtenCodes, ['1B52', '1B600', '1B0210']);
   assert.equal(dbGood.state.ovst[0].pttype, '89');
-  assert.equal(dbGood.state.ovstdiag[0].icd10, 'Z018');
+  assert.equal(dbGood.state.ovstdiag[0].icd10, 'Z000');
   assert.equal(dbGood.state.vn_stat[0].income, 0);
   assert.equal(dbGood.state.opdscreen[0].bw, 65);
   assert.equal(dbGood.state.opdscreen[0].bps, 132);
+  assert.equal(dbGood.state.opdscreen[0].pe, cfgCjs.mapping.chiefComplaint);
+  assert.equal(dbGood.state.opdscreen[0].smoking_type_id, 1);
+  assert.equal(dbGood.state.opdscreen[0].drinking_type_id, 1);
   assert.equal(dbGood.state.pp_special.length, 3);
   assert.equal(dbGood.state.pp_special[0].pp_special_service_place_type_id, 2);
   assert.equal(dbGood.state.pp_special[0].dest_hospcode, '05080');

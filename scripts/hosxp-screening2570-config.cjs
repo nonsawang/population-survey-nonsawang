@@ -1,6 +1,7 @@
 const rawConfig = require('../config/hosxp-screening2570.json');
 
 const ALL_HOSXP_PP_CODES = Object.freeze([
+  '1B0030', '1B0031',
   '1B0210', '1B0211', '1B0280', '1B0281',
   '1B1140', '1B1141', '1B1142',
   '1B1200', '1B1201', '1B1213', '1B1220', '1B1221',

@@ -10,7 +10,7 @@
     "specialtyName": "อื่นๆ",
     "doctor": "0029",
     "doctorName": "กฤตพล",
-    "diagnosis": "Z018",
+    "diagnosis": "Z000",
     "pttypeFallback": "PP",
     "pttypePolicy": "patient_or_fallback",
     "servicePlaceTypeId": 2,

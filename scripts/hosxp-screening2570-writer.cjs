@@ -62,6 +62,18 @@ function numOrNull(val) {
   return Number.isFinite(n) ? n : null;
 }
 
+const SMOKING_TYPE_MAP = Object.freeze({
+  never: 1,
+  current: 2,
+  quit: 3,
+});
+
+const DRINKING_TYPE_MAP = Object.freeze({
+  never: 1,
+  current: 2,
+  quit_1y: 3,
+});
+
 function extractOpdscreenVitals(formData = {}, recordBmi = null, opts = {}) {
   const ageNum = Number.isFinite(Number(opts.age)) ? Number(opts.age) : 40;
   const writeFbs = Boolean(opts.writeFbs);
@@ -139,6 +151,15 @@ function extractOpdscreenVitals(formData = {}, recordBmi = null, opts = {}) {
   if (pulse !== null && pulse > 0) vitals.pulse = pulse;
   if (writeFbs && fastingType === 'fasting' && dtx !== null && dtx > 0) {
     vitals.fbs = dtx;
+  }
+
+  const smokingStatus = String(formData?.s8?.status || '').trim();
+  if (Object.hasOwn(SMOKING_TYPE_MAP, smokingStatus)) {
+    vitals.smoking_type_id = SMOKING_TYPE_MAP[smokingStatus];
+  }
+  const drinkingStatus = String(formData?.s9?.status || '').trim();
+  if (Object.hasOwn(DRINKING_TYPE_MAP, drinkingStatus)) {
+    vitals.drinking_type_id = DRINKING_TYPE_MAP[drinkingStatus];
   }
 
   return { vitals, outlierIssues };
@@ -569,6 +590,7 @@ async function writeScreening2570Attempt(
         ...common,
         hos_guid: guid(),
         cc: cfg.mapping.chiefComplaint,
+        pe: cfg.mapping.chiefComplaint,
         screen_dep: cfg.mapping.department,
         ...vitals,
       });

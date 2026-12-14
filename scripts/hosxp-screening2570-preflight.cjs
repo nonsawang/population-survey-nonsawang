@@ -29,6 +29,7 @@ const REQUIRED_OPDSCREEN_COLUMNS = Object.freeze([
   'vstdate',
   'vsttime',
   'cc',
+  'pe',
   'screen_dep',
   'bw',
   'height',
@@ -38,6 +39,8 @@ const REQUIRED_OPDSCREEN_COLUMNS = Object.freeze([
   'bpd',
   'pulse',
   'fbs',
+  'smoking_type_id',
+  'drinking_type_id',
 ]);
 
 const REQUIRED_PP_SPECIAL_COLUMNS = Object.freeze([

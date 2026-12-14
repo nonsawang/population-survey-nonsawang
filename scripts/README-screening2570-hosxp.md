@@ -17,7 +17,7 @@
 
 1. ให้ผู้ดูแลฐานข้อมูล HOSxP รันไฟล์ [scripts/hosxp-screening2570-ledger.sql](file:///c:/Users/tie_k/population-survey-nonsawang/scripts/hosxp-screening2570-ledger.sql) ในฐานข้อมูล HOSxP (MySQL) จำนวน 1 ครั้ง เพื่อสร้างตาราง `survey_screening2570_ledger` (`ENGINE=InnoDB`)
    - *หมายเหตุ*: ไม่ต้องรัน SQL migration ใด ๆ เพิ่มเติมใน Supabase เพราะตัวเชื่อมใช้โครงสร้างคิวเดิมผ่าน `annual_health_screenings_2570` และ `activity_logs` (`SCREENING_2570_HOSXP_SYNC`)
-2. ตรวจสอบไฟล์ตั้งค่า [config/hosxp-screening2570.json](file:///c:/Users/tie_k/population-survey-nonsawang/config/hosxp-screening2570.json) (ตั้งค่าเริ่มต้นให้ตรงบริบท รพ.สต.บ้านโนนสว่าง: แผนก `048`, spclty `15`, แพทย์ `0029`, ICD-10 `Z018`, สถานที่ `2` นอกสถานบริการ, รหัสหน่วย `05080`)
+2. ตรวจสอบไฟล์ตั้งค่า [config/hosxp-screening2570.json](file:///c:/Users/tie_k/population-survey-nonsawang/config/hosxp-screening2570.json) (ตั้งค่าเริ่มต้นให้ตรงบริบท รพ.สต.บ้านโนนสว่าง: แผนก `048`, spclty `15`, แพทย์ `0029`, ICD-10 `Z000`, สถานที่ `2` นอกสถานบริการ, รหัสหน่วย `05080`)
 
 ---
 
@@ -27,7 +27,7 @@
 ```powershell
 node scripts/hosxp-screening2570-preflight.cjs
 ```
-ผลลัพธ์ต้องได้ `"catalogVerified": true` และ `"ppCodesSummary": { "expected": 59, "active": 59 }` และหลังติดตั้ง SQL แล้วต้องเห็น `"ledgerInstalled": true` และ `"readyToWrite": true`
+ผลลัพธ์ต้องได้ `"catalogVerified": true` และ `"ppCodesSummary": { "expected": 61, "active": 61 }` และหลังติดตั้ง SQL แล้วต้องเห็น `"ledgerInstalled": true` และ `"readyToWrite": true`
 
 ### ขั้นที่ 2: ทดสอบจับคู่คิวที่อนุมัติแล้วแบบไม่เขียนข้อมูล (Dry-Run)
 ```powershell
@@ -44,9 +44,9 @@ node scripts/hosxp-screening2570-import.cjs --person=<person_id>
 node scripts/hosxp-screening2570-import.cjs --person=<person_id> --write --confirm-screening2570-write
 ```
 หลังจบ ให้เปิด HOSxP GUI ตรวจสอบ Visit (`VN`) ของคนไข้รายนั้น:
-- ข้อมูลคัดกรอง `opdscreen` (น้ำหนัก ส่วนสูง รอบเอว BMI ความดัน BP1/BP2 ชีพจร)
-- วินิจฉัย `Z018` แผนก `048` ฝ่ายส่งเสริมสุขภาพ
-- รายการ `PP Special` (`1B...` / `1K...`) ทุกตัวครบถ้วน สถานที่ `2` (นอกสถานบริการ)
+- ข้อมูลคัดกรอง `opdscreen` (น้ำหนัก ส่วนสูง รอบเอว BMI ความดัน BP1/BP2 ชีพจร `pe`, `smoking_type_id`, `drinking_type_id`)
+- วินิจฉัย `Z000` แผนก `048` ฝ่ายส่งเสริมสุขภาพ
+- รายการ `PP Special` (`1B...` รวมคัดกรองมะเร็งเต้านม `1B0030`/`1B0031` / `1K...`) ทุกตัวครบถ้วน สถานที่ `2` (นอกสถานบริการ)
 - หากตรวจผ่านแล้ว จึงทยอยรันแบบจำกัดจำนวนต่อรอบ:
 ```powershell
 node scripts/hosxp-screening2570-import.cjs --all-approved --limit=5 --write --confirm-screening2570-write
@@ -61,5 +61,5 @@ node scripts/hosxp-screening2570-import.cjs --all-approved --limit=5 --write --c
    - ถ้ามีแต่ `1B50` ไม่มีรหัสย่อย → แปลงเป็น `1B509` ให้อัตโนมัติ
 2. **รหัสภาวะขาดสารอาหาร MNA (`1K12` vs `1K14`)**:
    - แบบประเมิน 2570 ใช้ `1K10` (ปกติ), `1K11` (เสี่ยง), `1K12` (ขาดสารอาหารตามคู่มือฟอร์ม) ซึ่งทั้ง `1K10`, `1K11`, `1K12` **เปิดใช้งาน (`is_active='Y'`)** ครบใน HOSxP ของหน่วยบริการ
-   - *(ข้อมูลอ้างอิงจาก Catalog จริง)*: ในตาราง `pp_special_type` ของ HOSxP แสดงชื่อ `1K12 = พบเสี่ยงต่อการขาดสารอาหาร ได้จัดทำ Care Plan` และ `1K14 = พบขาดสารอาหาร` ดังนั้นเจ้าหน้าที่สามารถตรวจสอบความสอดคล้องในรายงานกรมอนามัย/HDC ของหน่วยบริการเพิ่มเติมได้ตามดุลยพินิจ โดยตัวเชื่อมจะส่งตรงตามรหัสที่แบบฟอร์ม 2570 คำนวณ (`1K10`/`1K11`/`1K12`) ทั้งหมด active ใน HOSxP 59/59 รหัส
+   - *(ข้อมูลอ้างอิงจาก Catalog จริง)*: ในตาราง `pp_special_type` ของ HOSxP แสดงชื่อ `1K12 = พบเสี่ยงต่อการขาดสารอาหาร ได้จัดทำ Care Plan` และ `1K14 = พบขาดสารอาหาร` ดังนั้นเจ้าหน้าที่สามารถตรวจสอบความสอดคล้องในรายงานกรมอนามัย/HDC ของหน่วยบริการเพิ่มเติมได้ตามดุลยพินิจ โดยตัวเชื่อมจะส่งตรงตามรหัสที่แบบฟอร์ม 2570 คำนวณ (`1K10`/`1K11`/`1K12`) ทั้งหมด active ใน HOSxP 61/61 รหัส
 3. **ค่าน้ำตาล `DTX` (`opdscreen.fbs`)**: ค่าเริ่มต้น `"writeFbs": false` เพื่อไม่เขียนค่า DTX ปลายนิ้วลงช่อง `fbs` (Venous Blood Glucose) เว้นแต่หน่วยบริการกำหนดนโยบายเฉพาะ
