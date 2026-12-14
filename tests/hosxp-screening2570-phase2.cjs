@@ -199,6 +199,8 @@ function makeFakeMysql({
     'scripts/hosxp-screening2570-preflight.cjs',
     'scripts/hosxp-screening2570-writer.cjs',
     'scripts/hosxp-screening2570-import.cjs',
+    'scripts/hosxp-screening2570-auto.cjs',
+    'scripts/hosxp-fit-auto.cjs',
   ]) {
     execFileSync(process.execPath, ['--check', path.join(root, cjsFile)], { stdio: 'pipe' });
   }
@@ -609,7 +611,7 @@ function makeFakeMysql({
   // Mock Supabase query builder for runner dry-run & write
   const approvedAt = '2026-12-01T08:00:00Z';
   const ackedRows = [];
-  function makeMockSupabase({ editedAfter = false } = {}) {
+  function makeMockSupabase({ editedAfter = false, tableMissingFallback = false } = {}) {
     const syncRows = [
       {
         id: 1,
@@ -681,9 +683,31 @@ function makeFakeMysql({
         order() { return q; },
         limit() { return q; },
         then(resolve, reject) {
+          if (table === 'annual_health_screenings_2570' && tableMissingFallback) {
+            return Promise.resolve({
+              data: null,
+              error: { code: 'PGRST205', message: 'Could not find the table in schema cache' },
+            }).then(resolve, reject);
+          }
           let rows = [];
           if (table === 'activity_logs') {
-            rows = actionFilter === 'SCREENING_2570_HOSXP_SYNC' ? [...syncRows] : [];
+            if (actionFilter === 'SCREENING_2570_HOSXP_SYNC') rows = [...syncRows];
+            else if (actionFilter === 'SCREENING_2570') {
+              rows = tableRows.map((r, i) => ({
+                id: 500 + i,
+                action: 'SCREENING_2570',
+                target_id: r.person_id,
+                created_at: r.updated_at,
+                details: JSON.stringify({
+                  fiscalYear: r.fiscal_year,
+                  screenDate: r.screen_date,
+                  formData: r.form_data,
+                  ppSpecialCodes: r.pp_special_codes,
+                  bmi: r.bmi,
+                  updatedAt: r.updated_at,
+                }),
+              }));
+            }
           } else if (table === 'annual_health_screenings_2570') {
             rows = [...tableRows];
           } else if (table === 'population') {
@@ -719,6 +743,16 @@ function makeFakeMysql({
   assert.equal(dryReport.results[0].status, 'READY_TO_IMPORT');
   assert.deepEqual(dryReport.results[0].codesToInsert, ['1B509', '1B600']);
   assert.equal(dryDb.commits, 0);
+
+  // Dry run fallback when annual_health_screenings_2570 table is not installed (PGRST205)
+  const fallbackDryReport = await runner.runImport(testConfig, ['--person=0001001'], {
+    inspectCatalog: async () => ({ catalogVerified: true, ledgerInstalled: true, mappingVersion: cfgCjs.mappingVersion }),
+    source: makeMockSupabase({ tableMissingFallback: true }),
+    db: dryDb,
+  });
+  assert.equal(fallbackDryReport.mode, 'dry_run');
+  assert.equal(fallbackDryReport.results[0].status, 'READY_TO_IMPORT');
+  assert.deepEqual(fallbackDryReport.results[0].codesToInsert, ['1B509', '1B600']);
 
   // Live mock --write across 2 candidates: 0001001 -> synced (lan_auto), 0002002 -> lan_conflict (edited after approval)
   const writeDb = makeFakeMysql({ personRow: hosxpPerson, patientRow: hosxpPatient });
@@ -924,8 +958,72 @@ function makeFakeMysql({
   assert.deepEqual(qData.items[0].syncInfo.writtenCodes, ['1B509', '1B600']);
   assert.deepEqual(qData.items[0].syncInfo.skippedCodes, ['1B52']);
 
+  // 7. LAN Auto reconcile() tests (scripts/hosxp-screening2570-auto.cjs)
+  const auto2570 = require('../scripts/hosxp-screening2570-auto.cjs');
+
+  // 7a. Empty queue skips runImport without opening DB
+  let importCalls = [];
+  const emptyAuto = await auto2570.reconcile({
+    source: {},
+    config: testConfig,
+    fetchCandidatesFn: async () => ({ candidates: [] }),
+    runImportFn: async () => {
+      importCalls.push('should-not-run');
+      return {};
+    },
+  });
+  assert.deepEqual(emptyAuto, { s2570_imported: 0, s2570_conflicts: 0 });
+  assert.equal(importCalls.length, 0);
+
+  // 7b. Skips held personId, aggregates imported + conflicts, enforces write flags
+  const autoCalls = [];
+  const mixedAuto = await auto2570.reconcile({
+    source: {},
+    config: { ...testConfig, HOSXP_IMPORT_ENABLED: 'false' },
+    held: new Set(['P-HELD']),
+    limit: 5,
+    fetchCandidatesFn: async () => ({
+      candidates: [{ personId: 'P-HELD' }, { personId: '0001001' }, { personId: '0002002' }],
+    }),
+    runImportFn: async (cfgArg, argsArg) => {
+      autoCalls.push({ enabled: cfgArg.HOSXP_IMPORT_ENABLED, args: argsArg });
+      if (argsArg.includes('--person=0001001')) return { mode: 'write', importedCount: 1, conflictCount: 0 };
+      return { mode: 'write', importedCount: 0, conflictCount: 1 };
+    },
+  });
+  assert.deepEqual(mixedAuto, { s2570_imported: 1, s2570_conflicts: 1 });
+  assert.equal(autoCalls.length, 2);
+  assert.equal(autoCalls[0].enabled, 'true');
+  assert.deepEqual(autoCalls[0].args, ['--person=0001001', '--write', '--confirm-screening2570-write']);
+  assert.deepEqual(autoCalls[1].args, ['--person=0002002', '--write', '--confirm-screening2570-write']);
+
+  // 7c. Stops cleanly on blocked ledger/schema
+  const blockedAuto = await auto2570.reconcile({
+    source: {},
+    config: testConfig,
+    fetchCandidatesFn: async () => ({ candidates: [{ personId: '0001001' }, { personId: '0002002' }] }),
+    runImportFn: async () => ({ mode: 'blocked', reason: 'LEDGER_TABLE_NOT_INSTALLED' }),
+  });
+  assert.deepEqual(blockedAuto, {
+    s2570_imported: 0,
+    s2570_conflicts: 0,
+    s2570_blocked: 'LEDGER_TABLE_NOT_INSTALLED',
+  });
+
+  // 7d. Isolates unexpected error per candidate and continues remaining items
+  const errAuto = await auto2570.reconcile({
+    source: {},
+    config: testConfig,
+    fetchCandidatesFn: async () => ({ candidates: [{ personId: '0001001' }, { personId: '0002002' }] }),
+    runImportFn: async (_c, argsArg) => {
+      if (argsArg.includes('--person=0001001')) throw new Error('TRANSIENT_NETWORK');
+      return { mode: 'write', importedCount: 1, conflictCount: 0 };
+    },
+  });
+  assert.deepEqual(errAuto, { s2570_imported: 1, s2570_conflicts: 0, s2570_errors: 1 });
+
   console.log(
-    'PASS hosxp-screening2570-phase2: syntax, 59-code alignment, 1B50 norm, preflight verify, transactional writer + rollback + replay, runner, and web approval queue'
+    'PASS hosxp-screening2570-phase2: syntax, 61-code alignment, 1B50 norm, preflight verify, transactional writer + rollback + replay, runner, auto-sync reconcile, and web approval queue'
   );
 })().catch((err) => {
   console.error(err);

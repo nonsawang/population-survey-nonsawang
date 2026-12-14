@@ -605,7 +605,7 @@ export default function Screening2570HosxpQueue({ user, refreshKey = 0, onOpenPe
                 disabled={busyAction}
                 onClick={handleBatchMark}
               >
-                ✅ ยืนยัน &ldquo;คีย์ลง HOSxP แล้ว&rdquo; ({selectedIds.size})
+                ✅ ยืนยัน &ldquo;คีย์มือลง HOSxP แล้ว&rdquo; ({selectedIds.size})
               </button>
             </div>
           )}
@@ -901,7 +901,7 @@ export default function Screening2570HosxpQueue({ user, refreshKey = 0, onOpenPe
                                     disabled={busyAction}
                                     onClick={() => handleMarkSingle(item)}
                                   >
-                                    ✅ คีย์แล้ว
+                                    ✅ คีย์มือแล้ว
                                   </button>
                                 </>
                               ) : (
@@ -911,7 +911,7 @@ export default function Screening2570HosxpQueue({ user, refreshKey = 0, onOpenPe
                                   disabled={busyAction}
                                   onClick={() => handleMarkSingle(item)}
                                 >
-                                  ✅ คีย์แล้ว
+                                  ✅ คีย์มือแล้ว
                                 </button>
                               )
                             )}
@@ -952,12 +952,12 @@ export default function Screening2570HosxpQueue({ user, refreshKey = 0, onOpenPe
 
         <details className="mt-3 border rounded-3 bg-light px-3 py-2 small">
           <summary className="fw-bold text-primary" style={{ cursor: 'pointer' }}>
-            💻 คำสั่งรันตัวเชื่อม LAN HOSxP (ระยะที่ 2 — สำหรับเจ้าหน้าที่ IT)
+            💻 คำสั่งรันตัวเชื่อม LAN HOSxP (ระยะที่ 2 — อัตโนมัติทุก 1 นาที &amp; คำสั่ง IT)
           </summary>
           <div className="mt-2 text-dark">
             <p className="mb-2 text-muted">
-              1) กด <strong>🚀 อนุมัติส่ง LAN</strong> ให้รายชื่อที่ตรวจสอบแล้วในหน้านี้ก่อน &nbsp;|&nbsp;
-              2) รันคำสั่งต่อไปนี้บนเครื่อง LAN ที่เชื่อม MySQL HOSxP (ตั้งค่าใน <code>.env.sync</code>):
+              1) กด <strong>🚀 อนุมัติส่ง LAN</strong> ให้รายชื่อที่ตรวจสอบแล้วในหน้านี้ — ตัวรันอัตโนมัติบนเครื่อง LAN จะดูดส่งเข้า HOSxP เองทุก 1 นาที (รอบละไม่เกิน 5 คน) ส่วนปุ่ม <strong>✅ คีย์มือแล้ว</strong> ใช้เฉพาะกรณีกำหนดว่าคีย์เองใน HOSxP แล้วเท่านั้น &nbsp;|&nbsp;
+              2) หากต้องการทดสอบ Dry-Run หรือดูดส่งทันทีผ่าน PowerShell (ตั้งค่าใน <code>.env.sync</code>):
             </p>
             <div className="mb-1 fw-semibold">ตรวจ Catalog และสิทธิ์อ่าน (Read-Only Preflight):</div>
             <pre className="bg-white border rounded p-2 mb-2" style={{ fontSize: '.75rem' }}>

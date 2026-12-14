@@ -86,6 +86,15 @@ async function readSupabase(query) {
   return data;
 }
 
+async function readOptionalTable(query) {
+  const { data, error } = await query;
+  if (error) {
+    if (['PGRST205', '42P01'].includes(error.code)) return [];
+    throw new Error('SOURCE_READ_FAILED');
+  }
+  return data || [];
+}
+
 function computeAgeYears(birthDate, screenDate) {
   const b = String(birthDate || '').slice(0, 10);
   const s = String(screenDate || '').slice(0, 10);
@@ -139,7 +148,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
 
   const targetIds = approvedEntries.map(([pid]) => pid);
   const [tableRows, fallbackLogs, popRows] = await Promise.all([
-    readSupabase(
+    readOptionalTable(
       source
         .from('annual_health_screenings_2570')
         .select(

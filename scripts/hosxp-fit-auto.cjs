@@ -75,6 +75,10 @@ async function run(config,optionsFile){
   catch{report.authen_report_error=true;}
   try{Object.assign(report,await require('./hosxp-authen-write.cjs').reconcile({source,db,config}));}
   catch{report.authen_write_error=true;}
+  if(opt.screening2570Enabled!==false){
+   try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-screening2570-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.screening2570Limit)||5))}));}
+   catch{report.s2570_error=true;}
+  }
   return report;
  }finally{await db.end();}
 }

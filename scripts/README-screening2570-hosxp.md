@@ -52,6 +52,11 @@ node scripts/hosxp-screening2570-import.cjs --person=<person_id> --write --confi
 node scripts/hosxp-screening2570-import.cjs --all-approved --limit=5 --write --confirm-screening2570-write
 ```
 
+### ขั้นที่ 4: การรันอัตโนมัติบนเครื่อง LAN ทุก 1 นาที (`\Nonsawang-FIT-AutoImport`)
+- ระบบผูก `scripts/hosxp-screening2570-auto.cjs` (`reconcile()`) เข้ากับรอบการทำงานทุก 1 นาทีของ [scripts/hosxp-fit-auto.cjs](file:///c:/Users/tie_k/population-survey-nonsawang/scripts/hosxp-fit-auto.cjs) เรียบร้อยแล้ว
+- เมื่อเจ้าหน้าที่กด **`🚀 อนุมัติส่ง LAN`** บนหน้า `/hosxp-review#screening-2570` เครื่อง LAN จะดึงคิวไปลง HOSxP อัตโนมัติ (รอบละไม่เกิน 5 คน) โดยไม่ต้องตั้ง `HOSXP_IMPORT_ENABLED=true` ทิ้งไว้สำหรับสคริปต์รันมือ
+- สามารถตรวจสอบผลลัพธ์ของทุกรอบได้ที่ [lan-runtime/auto.log](file:///c:/Users/tie_k/population-survey-nonsawang/lan-runtime/auto.log) (มองหาฟิลด์ `s2570_imported` / `s2570_conflicts`) และสามารถหยุดชั่วคราวได้ตลอดเวลาด้วยการเพิ่ม `"screening2570Enabled": false` ใน [lan-runtime/auto.json](file:///c:/Users/tie_k/population-survey-nonsawang/lan-runtime/auto.json)
+
 ---
 
 ## 4. หมายเหตุเฉพาะของชุดรหัสใน HOSxP รพ.สต.บ้านโนนสว่าง
