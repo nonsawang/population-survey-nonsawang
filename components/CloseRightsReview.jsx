@@ -12,8 +12,16 @@ const INTENT_STATE_LABELS = {
   reserved: { badge: 'text-bg-primary', text: 'กำลังส่งคำขอปิดสิทธิ์ไปยัง สปสช.' },
   confirmed: { badge: 'text-bg-success', text: 'ปิดสิทธิ์ สปสช. สำเร็จ (รอบันทึก Authen ลง HOSxP)' },
   written: { badge: 'text-bg-success', text: 'ปิดสิทธิ์และบันทึก Authen Code ลง HOSxP สำเร็จครบถ้วน' },
+  manual_hosxp: { badge: 'text-bg-success', text: 'ปิดสิทธิ์ใน HOSxP แล้ว (Authen Code)' },
   reconcile: { badge: 'text-bg-warning', text: 'รอตรวจสอบผลตอบกลับกับ สปสช. (ห้ามส่งซ้ำ)' },
 };
+
+function virusLabel(hbv, hcv) {
+  const parts = [];
+  if (hbv) parts.push(`HBV: ${hbv === 'positive' ? 'บวก' : 'ลบ'}`);
+  if (hcv) parts.push(`HCV: ${hcv === 'positive' ? 'บวก' : 'ลบ'}`);
+  return parts.join(' / ');
+}
 
 export default function CloseRightsReview({ person, kpi, serviceName, date, result, saved, busy }) {
   const price = closeRightsPrice(kpi);
@@ -69,17 +77,40 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
   }, [person?.personId, kpi]);
 
   useEffect(() => {
-    if (person?.personId && kpi === 'FOBT') {
+    if (person?.personId && (kpi === 'FOBT' || kpi === 'HEP')) {
       checkReadiness();
     }
   }, [person?.personId, kpi, saved, checkReadiness]);
 
   async function quickApproveAndPrepare() {
     const detail = readiness?.statusDetail;
-    if (!detail?.historyId || preparingHosxp || busy) return;
+    if (preparingHosxp || busy) return;
+    if (kpi === 'FOBT' && !detail?.historyId) return;
+    if (kpi === 'HEP' && (!person?.personId || !detail?.hasTodayHep)) return;
+
     setPreparingHosxp(true);
     setMessage('');
     try {
+      if (kpi === 'HEP') {
+        const res = await fetch('/api/hep-screening', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'approve_for_lan',
+            personId: person.personId,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error || 'อนุมัติส่ง LAN ไม่สำเร็จ');
+        }
+        setMessage('อนุมัติผล HBV/HCV ส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว กรุณารอตัวเชื่อม LAN สร้าง VN สักครู่แล้วกดตรวจความพร้อมอีกครั้ง');
+        await checkReadiness();
+        return;
+      }
+
       if (!detail.isApproved) {
         const { error: appErr } = await supabase.rpc('screening_review_approve', { p_history: detail.historyId });
         if (appErr) throw new Error(appErr.message || 'อนุมัติผลคัดกรองไม่สำเร็จ');
@@ -115,6 +146,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
           personId: person.personId,
           cardCid: String(person.cid || '').trim(),
           result,
+          kpi,
           confirm: true,
         }),
         signal: AbortSignal.timeout(20000),
@@ -169,8 +201,23 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
   const detail = readiness?.statusDetail;
   const intent = detail?.intent;
   const intentMeta = intent ? (INTENT_STATE_LABELS[intent.state] || { badge: 'text-bg-secondary', text: intent.state }) : null;
+  const isHep = kpi === 'HEP';
+  const effectiveSatang = isHep
+    ? (detail?.estimatedAmount ? detail.estimatedAmount * 100 : (price?.totalSatang || 0))
+    : (price?.totalSatang || 0);
+  const effectiveBahtText = effectiveSatang > 0 ? `${(effectiveSatang / 100).toFixed(2)} บาท` : 'ยังไม่ได้กำหนด';
+  const kpiShortLabel = isHep ? 'HBV/HCV' : 'FIT';
 
-  if(readiness?.transport==='agent')return <AgentCloseReview key={[person?.personId,kpi,date,result].join(':')} {...{person,kpi,date,result,saved,busy,readiness}} onRefresh={checkReadiness}/>;
+  if (readiness?.transport === 'agent') {
+    return (
+      <AgentCloseReview
+        key={[person?.personId, kpi, date, result].join(':')}
+        {...{ person, kpi, date, result, saved, busy, readiness }}
+        onRefresh={checkReadiness}
+      />
+    );
+  }
+
   return (
     <section className="card border-warning mt-3" aria-label="ตรวจรายการก่อนปิดสิทธิ์">
       <div className="card-body">
@@ -195,7 +242,11 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
               <i className="fa-solid fa-circle-check me-1" />
               สถานะคิวปิดสิทธิ์: {intentMeta.text}
             </div>
-            <div>VN: <strong>{intent.vn}</strong> • รหัสคำขอ: <code>{intent.id}</code></div>
+            <div>
+              VN: <strong>{intent.vn}</strong>
+              {intent.totalAmount > 0 && <span> • ยอด {Number(intent.totalAmount).toFixed(2)} บ.</span>}
+              {intent.id && <> • รหัสคำขอ: <code>{intent.id}</code></>}
+            </div>
             {intent.authenCode && (
               <div className="mt-1">
                 Authen Code: <strong className="text-success">{intent.authenCode}</strong>
@@ -205,53 +256,101 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
           </div>
         )}
 
-        {/* แสดงสถานะความพร้อม 4 ขั้นตอนของรายการ FIT */}
+        {/* แสดงสถานะความพร้อมสำหรับ FIT หรือ HBV/HCV */}
         {detail && (
           <div className="border rounded p-3 mb-3 bg-light small">
             <div className="d-flex justify-content-between align-items-center mb-2">
               <strong>สถานะความพร้อมของผู้รับบริการรายนี้</strong>
               {detail.vn && <span className="badge bg-primary">VN: {detail.vn}</span>}
             </div>
-            <ul className="list-unstyled mb-0">
-              <li className="mb-1">
-                <i className={`fa-solid ${detail.hasTodayFit ? 'fa-circle-check text-success' : 'fa-circle-xmark text-danger'} me-2`} />
-                1. บันทึกผล FIT ของวันนี้ ({detail.today}):{' '}
-                <strong>{detail.hasTodayFit ? `บันทึกแล้ว (${detail.result})` : 'ยังไม่ได้บันทึกผลของวันนี้'}</strong>
-              </li>
-              <li className="mb-1">
-                <i className={`fa-solid ${detail.isApproved ? 'fa-circle-check text-success' : 'fa-clock text-warning'} me-2`} />
-                2. อนุมัติผลคัดกรอง:{' '}
-                <strong>{detail.isApproved ? 'อนุมัติแล้ว' : 'รออนุมัติผล'}</strong>
-              </li>
-              <li className="mb-1">
-                <i className={`fa-solid ${detail.isPrepared ? 'fa-circle-check text-success' : 'fa-clock text-warning'} me-2`} />
-                3. เตรียมรายการส่ง HOSxP:{' '}
-                <strong>{detail.isPrepared ? `เตรียมแล้ว (${detail.labResult})` : 'รอเตรียมรายการ'}</strong>
-              </li>
-              <li>
-                <i className={`fa-solid ${detail.isImported ? 'fa-circle-check text-success' : 'fa-clock text-warning'} me-2`} />
-                4. ตัวเชื่อม LAN สร้าง Visit ใน HOSxP:{' '}
-                <strong>
-                  {detail.isImported
-                    ? `นำเข้าสำเร็จ (VN: ${detail.vn}${detail.labOrderNumber ? ` • ใบแล็บ ${detail.labOrderNumber}` : ''})`
-                    : 'รอตัวเชื่อม LAN นำเข้า HOSxP'}
-                </strong>
-              </li>
-            </ul>
 
-            {detail.hasTodayFit && (!detail.isApproved || !detail.isPrepared) && (
-              <div className="mt-2 pt-2 border-top">
-                <button
-                  type="button"
-                  className="btn btn-sm btn-warning fw-bold w-100"
-                  disabled={preparingHosxp || busy}
-                  onClick={quickApproveAndPrepare}
-                >
-                  {preparingHosxp
-                    ? 'กำลังอนุมัติและส่งเข้าคิว HOSxP…'
-                    : '⚡ อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที'}
-                </button>
-              </div>
+            {isHep ? (
+              <>
+                <ul className="list-unstyled mb-0">
+                  <li className="mb-1">
+                    <i className={`fa-solid ${detail.hasTodayHep ? 'fa-circle-check text-success' : 'fa-circle-xmark text-danger'} me-2`} />
+                    1. บันทึกผลแยก HBV / HCV ของวันนี้ ({detail.today}):{' '}
+                    <strong>
+                      {detail.hasTodayHep
+                        ? `บันทึกแล้ว (${virusLabel(detail.hbvResult, detail.hcvResult)})`
+                        : 'ยังไม่ได้บันทึกผลแยกของวันนี้'}
+                    </strong>
+                  </li>
+                  <li className="mb-1">
+                    <i className={`fa-solid ${detail.isApproved ? 'fa-circle-check text-success' : 'fa-clock text-warning'} me-2`} />
+                    2. อนุมัติผลคัดกรองส่ง LAN:{' '}
+                    <strong>{detail.isApproved ? 'อนุมัติแล้ว' : 'รออนุมัติส่ง LAN'}</strong>
+                  </li>
+                  <li>
+                    <i className={`fa-solid ${detail.isImported ? 'fa-circle-check text-success' : 'fa-clock text-warning'} me-2`} />
+                    3. ตัวเชื่อม LAN สร้าง Visit ใน HOSxP:{' '}
+                    <strong>
+                      {detail.isImported
+                        ? `นำเข้าสำเร็จ (VN: ${detail.vn}${detail.writtenViruses?.length ? ` • ${detail.writtenViruses.join('+')}` : ''}${detail.skippedViruses?.length ? ` • ข้ามเดิม: ${detail.skippedViruses.join(',')}` : ''})`
+                        : 'รอตัวเชื่อม LAN นำเข้า HOSxP'}
+                    </strong>
+                  </li>
+                </ul>
+
+                {detail.hasTodayHep && !detail.isApproved && (
+                  <div className="mt-2 pt-2 border-top">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-warning fw-bold w-100"
+                      disabled={preparingHosxp || busy}
+                      onClick={quickApproveAndPrepare}
+                    >
+                      {preparingHosxp
+                        ? 'กำลังอนุมัติส่งเข้าคิว LAN…'
+                        : '⚡ อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที'}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <ul className="list-unstyled mb-0">
+                  <li className="mb-1">
+                    <i className={`fa-solid ${detail.hasTodayFit ? 'fa-circle-check text-success' : 'fa-circle-xmark text-danger'} me-2`} />
+                    1. บันทึกผล FIT ของวันนี้ ({detail.today}):{' '}
+                    <strong>{detail.hasTodayFit ? `บันทึกแล้ว (${detail.result})` : 'ยังไม่ได้บันทึกผลของวันนี้'}</strong>
+                  </li>
+                  <li className="mb-1">
+                    <i className={`fa-solid ${detail.isApproved ? 'fa-circle-check text-success' : 'fa-clock text-warning'} me-2`} />
+                    2. อนุมัติผลคัดกรอง:{' '}
+                    <strong>{detail.isApproved ? 'อนุมัติแล้ว' : 'รออนุมัติผล'}</strong>
+                  </li>
+                  <li className="mb-1">
+                    <i className={`fa-solid ${detail.isPrepared ? 'fa-circle-check text-success' : 'fa-clock text-warning'} me-2`} />
+                    3. เตรียมรายการส่ง HOSxP:{' '}
+                    <strong>{detail.isPrepared ? `เตรียมแล้ว (${detail.labResult})` : 'รอเตรียมรายการ'}</strong>
+                  </li>
+                  <li>
+                    <i className={`fa-solid ${detail.isImported ? 'fa-circle-check text-success' : 'fa-clock text-warning'} me-2`} />
+                    4. ตัวเชื่อม LAN สร้าง Visit ใน HOSxP:{' '}
+                    <strong>
+                      {detail.isImported
+                        ? `นำเข้าสำเร็จ (VN: ${detail.vn}${detail.labOrderNumber ? ` • ใบแล็บ ${detail.labOrderNumber}` : ''})`
+                        : 'รอตัวเชื่อม LAN นำเข้า HOSxP'}
+                    </strong>
+                  </li>
+                </ul>
+
+                {detail.hasTodayFit && (!detail.isApproved || !detail.isPrepared) && (
+                  <div className="mt-2 pt-2 border-top">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-warning fw-bold w-100"
+                      disabled={preparingHosxp || busy}
+                      onClick={quickApproveAndPrepare}
+                    >
+                      {preparingHosxp
+                        ? 'กำลังอนุมัติและส่งเข้าคิว HOSxP…'
+                        : '⚡ อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที'}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}
@@ -274,7 +373,13 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
               <dt className="col-4">เลขบัตร</dt><dd className="col-8">{maskedScreeningCid(person.cid)}</dd>
               <dt className="col-4">บริการ</dt><dd className="col-8">{serviceName}</dd>
               <dt className="col-4">วันที่คัดกรอง</dt><dd className="col-8">{date || 'ยังไม่ระบุ'}</dd>
-              <dt className="col-4">ผลคัดกรอง</dt><dd className="col-8">{result || 'ยังไม่ระบุ'}{!saved && ' (ยังไม่ได้บันทึกการเปลี่ยนแปลง)'}</dd>
+              <dt className="col-4">ผลคัดกรอง</dt>
+              <dd className="col-8">
+                {isHep
+                  ? (virusLabel(detail?.hbvResult, detail?.hcvResult) || result || 'ยังไม่ระบุ')
+                  : (result || 'ยังไม่ระบุ')}
+                {!saved && ' (ยังไม่ได้บันทึกการเปลี่ยนแปลง)'}
+              </dd>
               {detail?.vn && (
                 <>
                   <dt className="col-4">เลข Visit (VN)</dt>
@@ -285,12 +390,17 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
             <div className="border rounded p-3 mb-3 bg-light">
               <h6 className="fw-bold">ค่าบริการที่ต้องตรวจสอบ</h6>
               <dl className="row small mb-0">
-                <dt className="col-7">ค่าบริการรวมต่อคน</dt><dd className="col-5 text-end fw-bold">{price ? `${(price.totalSatang / 100).toFixed(2)} บาท` : 'ยังไม่ได้กำหนด'}</dd>
-                <dt className="col-7">ยอดที่เบิกได้ (PP)</dt><dd className="col-5 text-end">{price ? `${(price.totalSatang / 100).toFixed(2)} บาท` : 'รอตรวจสิทธิ'}</dd>
-                <dt className="col-7">ยอดที่ผู้ป่วยต้องชำระ</dt><dd className="col-5 text-end">0.00 บาท</dd>
+                <dt className="col-7">ค่าบริการรวมต่อคน</dt>
+                <dd className="col-5 text-end fw-bold">{effectiveBahtText}</dd>
+                <dt className="col-7">ยอดที่เบิกได้ (PP)</dt>
+                <dd className="col-5 text-end">{effectiveSatang > 0 ? effectiveBahtText : 'รอตรวจสิทธิ'}</dd>
+                <dt className="col-7">ยอดที่ผู้ป่วยต้องชำระ</dt>
+                <dd className="col-5 text-end">0.00 บาท</dd>
               </dl>
               <p className="small text-muted mb-0">
-                {price
+                {isHep
+                  ? `รหัสบริการ PG0060001 (${effectiveBahtText}${detail?.writtenViruses?.length ? ` สำหรับ ${detail.writtenViruses.join(' + ')}` : ''}) ตัวเชื่อม LAN จะตรวจสอบยอดจริงใน HOSxP ก่อนยิง API สปสช.`
+                  : price
                   ? 'รหัสบริการ PG0060001 (60.00 บาท) ตัวเชื่อม LAN จะตรวจสอบรายการค่าใช้จ่ายและสิทธิจริงใน HOSxP ก่อนยิง API สปสช.'
                   : 'ต้องตรวจรายการค่าใช้จ่ายใน HOSxP ก่อนปิดสิทธิ์'}
               </p>
@@ -301,7 +411,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
                 className="form-check-input"
                 checked={reviewed}
                 disabled={!saved || busy || Boolean(intent)}
-                onChange={e => setReviewed(e.target.checked)}
+                onChange={(e) => setReviewed(e.target.checked)}
               />
               <span>ตรวจผู้รับบริการและข้อมูลคัดกรองข้างต้นแล้ว</span>
             </label>
@@ -327,7 +437,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
           <div className="alert alert-warning small" role="status">
             <strong>ขั้นตอนที่ต้องทำก่อนกดยืนยันปิดสิทธิ์:</strong>
             <ul className="mb-0 mt-1">
-              {readiness.blockers.map(item => (
+              {readiness.blockers.map((item) => (
                 <li key={item.code}>{item.message}</li>
               ))}
             </ul>
@@ -353,8 +463,8 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
           {submitting
             ? 'กำลังรับคำยืนยัน…'
             : intent || requested
-            ? '✓ ส่งเข้าคิวปิดสิทธิ์ FIT แล้ว'
-            : '3. ยืนยันเข้าคิวปิดสิทธิ์ FIT'}
+            ? `✓ ส่งเข้าคิวปิดสิทธิ์ ${kpiShortLabel} แล้ว`
+            : `3. ยืนยันเข้าคิวปิดสิทธิ์ ${kpiShortLabel}`}
         </button>
         <p id="close-rights-disabled-reason" className="small text-muted mt-2 mb-0">
           {intent

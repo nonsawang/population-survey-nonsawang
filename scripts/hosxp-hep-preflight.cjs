@@ -159,12 +159,20 @@ function verify(catalog) {
   }
   const ledgerInstalled = ledgerEngine === 'InnoDB';
 
+  const closeLedgerEngine = engineOf('survey_hep_close_ledger');
+  if (closeLedgerEngine && closeLedgerEngine !== 'InnoDB') {
+    issues.push('TRANSACTION_ENGINE_survey_hep_close_ledger');
+  }
+  const closeLedgerInstalled = closeLedgerEngine === 'InnoDB';
+
   return {
     mode: 'read_only',
     mappingVersion,
     catalogVerified: issues.length === 0,
     ledgerInstalled,
+    closeLedgerInstalled,
     readyToWrite: issues.length === 0 && ledgerInstalled,
+    readyToClose: issues.length === 0 && ledgerInstalled && closeLedgerInstalled,
     importEnabled: false,
     issues,
     activePpCodes,
@@ -186,7 +194,11 @@ async function inspect(config) {
     await db.query('SET NAMES utf8mb4');
     await db.query('START TRANSACTION READ ONLY');
 
-    const engineTables = [...REQUIRED_TABLES, 'survey_hep_import_ledger'];
+    const engineTables = [
+      ...REQUIRED_TABLES,
+      'survey_hep_import_ledger',
+      'survey_hep_close_ledger',
+    ];
     const enginePlaceholders = engineTables.map(() => '?').join(',');
     const serialPlaceholders = REQUIRED_SERIALS.map(() => '?').join(',');
     const codePlaceholders = ALL_HEP_PP_CODES.map(() => '?').join(',');

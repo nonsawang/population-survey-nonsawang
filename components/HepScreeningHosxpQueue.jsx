@@ -908,6 +908,42 @@ export default function HepScreeningHosxpQueue({ user }) {
                                 )}
                               </div>
                             )}
+                          {item.queueStatus === 'synced' && item.closeInfo && (
+                            <div className="mt-1">
+                              {['written', 'manual_hosxp'].includes(item.closeInfo.state) ? (
+                                <span
+                                  className="badge bg-success-subtle text-success border border-success-subtle"
+                                  style={{ fontSize: '.69rem' }}
+                                >
+                                  🔐 ปิดสิทธิ์แล้ว
+                                  {item.closeInfo.authenCode
+                                    ? ` • Authen: ${item.closeInfo.authenCode}`
+                                    : ''}
+                                </span>
+                              ) : item.closeInfo.state === 'confirmed' ? (
+                                <span
+                                  className="badge bg-info-subtle text-info-emphasis border border-info-subtle"
+                                  style={{ fontSize: '.69rem' }}
+                                >
+                                  🔐 ปิดสิทธิ์แล้ว (รอบันทึก Authen ลง HOSxP)
+                                </span>
+                              ) : item.closeInfo.state === 'reconcile' ? (
+                                <span
+                                  className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle"
+                                  style={{ fontSize: '.69rem' }}
+                                >
+                                  ⚠️ รอตรวจผลปิดสิทธิ์ สปสช.
+                                </span>
+                              ) : (
+                                <span
+                                  className="badge bg-primary-subtle text-primary-emphasis border border-primary-subtle"
+                                  style={{ fontSize: '.69rem' }}
+                                >
+                                  ⏳ อยู่ในคิวปิดสิทธิ์ สปสช.
+                                </span>
+                              )}
+                            </div>
+                          )}
                           {item.queueStatus === 'approved_for_lan' && (
                             <div className="text-muted mt-1" style={{ fontSize: '.72rem' }}>
                               อนุมัติโดย {item.syncInfo?.approvedBy || item.syncInfo?.syncedBy || '-'}
@@ -1041,12 +1077,12 @@ export default function HepScreeningHosxpQueue({ user }) {
 
         <details className="mt-3 border rounded-3 bg-light px-3 py-2 small">
           <summary className="fw-bold text-primary" style={{ cursor: 'pointer' }}>
-            💻 คำสั่งรันตัวเชื่อม LAN HOSxP (ระยะที่ 2 — อัตโนมัติทุก 1 นาที &amp; คำสั่ง IT)
+            💻 คำสั่งรันตัวเชื่อม LAN HOSxP (ระยะที่ 2 &amp; ระยะที่ 3 ปิดสิทธิ์ สปสช.)
           </summary>
           <div className="mt-2 text-dark">
             <p className="mb-2 text-muted">
-              1) กด <strong>🚀 อนุมัติส่ง LAN</strong> ให้รายชื่อที่ตรวจสอบแล้ว (ต้องระบุผลแยก HBV / HCV แล้ว) — ตัวรันอัตโนมัติบนเครื่อง LAN จะดูดส่งเข้า HOSxP เองทุก 1 นาที (ตรวจประวัติเดิมใน HOSxP ตลอดชีพ หากมีตัวหนึ่งอยู่แล้วจะข้ามแล้วเขียนเฉพาะอีกตัว) &nbsp;|&nbsp;
-              2) หากต้องการทดสอบ Dry-Run หรือดูดส่งทันทีผ่าน PowerShell (ตั้งค่าใน <code>.env.sync</code> และติดตั้งตาราง <code>survey_hep_import_ledger</code> แล้ว):
+              1) กด <strong>🚀 อนุมัติส่ง LAN</strong> ให้รายชื่อที่ระบุผลแยก HBV / HCV แล้ว — ตัวรันอัตโนมัติบนเครื่อง LAN จะดูดส่งเข้า HOSxP ทุก 1 นาที (ตรวจประวัติเดิมตลอดชีพ หากมีตัวหนึ่งอยู่แล้วจะข้ามแล้วเขียนเฉพาะอีกตัว) &nbsp;|&nbsp;
+              2) หลังตัวเชื่อมสร้าง VN แล้ว สามารถกด <strong>ปิดสิทธิ์ สปสช. (PG0060001)</strong> จากหน้าคัดกรอง HBV/HCV (ยอด 50 หรือ 100 บาทตามจริง) เมื่อติดตั้งตาราง <code>survey_hep_import_ledger</code> และ <code>survey_hep_close_ledger</code> แล้ว
             </p>
             <div className="mb-1 fw-semibold">ตรวจ Catalog และสิทธิ์อ่าน (Read-Only Preflight):</div>
             <pre className="bg-white border rounded p-2 mb-2" style={{ fontSize: '.75rem' }}>

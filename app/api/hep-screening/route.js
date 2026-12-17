@@ -14,6 +14,7 @@ import {
   buildHepHosxpCodes,
   deriveCombinedHepSummary,
   normalizeVirusResult,
+  parseHepCloseIntentRow,
 } from '@/lib/hep-screening-hosxp.mjs';
 
 export const dynamic = 'force-dynamic';
@@ -228,7 +229,7 @@ export async function GET(request) {
 
     if (singlePersonId) {
       const encodedId = encodeURIComponent(singlePersonId);
-      const [popRes, detailRes, syncRes, s4Map] = await Promise.all([
+      const [popRes, detailRes, syncRes, closeRes, s4Map] = await Promise.all([
         fetch(
           `${url}/rest/v1/population?person_id=eq.${encodedId}&select=person_id,cid,title,fname,lname,birth_date,moo,house,vhv,hep_screen,hep_date,updated_at&limit=1`,
           { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }
@@ -239,6 +240,10 @@ export async function GET(request) {
         ),
         fetch(
           `${url}/rest/v1/activity_logs?action=eq.HEP_HOSXP_SYNC&target_id=eq.${encodedId}&select=target_id,details,username,created_at&order=created_at.desc,id.desc&limit=1`,
+          { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }
+        ),
+        fetch(
+          `${url}/rest/v1/activity_logs?action=eq.HEP_CLOSE_INTENT&target_id=eq.${encodedId}&select=target_id,details,user_id,username,created_at&order=created_at.desc,id.desc&limit=5`,
           { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }
         ),
         loadAnnualS4Map(url, headers, [singlePersonId]),
@@ -255,14 +260,24 @@ export async function GET(request) {
 
       const detailRows = detailRes.ok ? await detailRes.json().catch(() => []) : [];
       const syncRows = syncRes.ok ? await syncRes.json().catch(() => []) : [];
+      const closeRows = closeRes.ok ? await closeRes.json().catch(() => []) : [];
       const detailRecord = detailRows[0] ? parseDetailRow(detailRows[0]) : null;
       const syncParsed = syncRows[0] ? parseSyncRow(syncRows[0]) : null;
+      const parsedCloses = (Array.isArray(closeRows) ? closeRows : [])
+        .map(parseHepCloseIntentRow)
+        .filter(Boolean);
+      const hosxpVn = String(syncParsed?.syncState?.hosxpVn || '').trim();
+      const closeState =
+        parsedCloses.find((c) => (hosxpVn ? c.vn === hosxpVn : Boolean(c.vn))) ||
+        parsedCloses[0] ||
+        null;
 
       const item = assessHepScreeningForHosxp({
         person: popRow,
         detailRecord,
         annualS4Record: s4Map.get(singlePersonId) || null,
         syncState: syncParsed?.syncState || null,
+        closeState,
       });
 
       return authResponse({ ok: true, item });
@@ -278,7 +293,7 @@ export async function GET(request) {
       .replace(/[๐-๙]/g, (c) => String(c.charCodeAt(0) - 3664))
       .toLowerCase();
 
-    const [detailLogRes, s4Map, legacyPopRes, syncLogRes] = await Promise.all([
+    const [detailLogRes, s4Map, legacyPopRes, syncLogRes, closeLogRes] = await Promise.all([
       fetchAllPages(
         url,
         '/rest/v1/activity_logs?action=eq.HEP_SCREENING_DETAIL&select=target_id,details,username,created_at&order=created_at.desc,id.desc',
@@ -301,6 +316,13 @@ export async function GET(request) {
         1000,
         10
       ).catch(() => ({ ok: false, rows: [] })),
+      fetchAllPages(
+        url,
+        '/rest/v1/activity_logs?action=eq.HEP_CLOSE_INTENT&select=target_id,details,user_id,username,created_at&order=created_at.desc,id.desc',
+        headers,
+        1000,
+        10
+      ).catch(() => ({ ok: false, rows: [] })),
     ]);
 
     const detailMap = new Map();
@@ -318,6 +340,16 @@ export async function GET(request) {
         const parsed = parseSyncRow(row);
         if (!parsed || syncMap.has(parsed.personId)) continue;
         syncMap.set(parsed.personId, parsed.syncState);
+      }
+    }
+
+    const closeMap = new Map();
+    if (closeLogRes.ok) {
+      for (const row of closeLogRes.rows) {
+        const parsed = parseHepCloseIntentRow(row);
+        if (!parsed) continue;
+        if (!closeMap.has(parsed.personId)) closeMap.set(parsed.personId, []);
+        closeMap.get(parsed.personId).push(parsed);
       }
     }
 
@@ -369,11 +401,19 @@ export async function GET(request) {
     const assessedAll = [];
     for (const pid of unionIds) {
       const person = popById.get(pid) || { personId: pid, moo: '', house: '' };
+      const syncState = syncMap.get(pid) || null;
+      const hosxpVn = String(syncState?.hosxpVn || '').trim();
+      const closeList = closeMap.get(pid) || [];
+      const closeState =
+        closeList.find((c) => (hosxpVn ? c.vn === hosxpVn : Boolean(c.vn))) ||
+        closeList[0] ||
+        null;
       const item = assessHepScreeningForHosxp({
         person,
         detailRecord: detailMap.get(pid) || null,
         annualS4Record: s4Map.get(pid) || null,
-        syncState: syncMap.get(pid) || null,
+        syncState,
+        closeState,
       });
       if (item.moo) villagesSet.add(item.moo);
       assessedAll.push(item);
@@ -396,6 +436,7 @@ export async function GET(request) {
       approvedForLan: 0,
       lanConflict: 0,
       synced: 0,
+      closedRights: 0,
       blockedTemp: 0,
       bothTested: 0,
       hbvOnly: 0,
@@ -418,6 +459,9 @@ export async function GET(request) {
         summary.lanConflict += 1;
       } else if (item.queueStatus === 'synced') {
         summary.synced += 1;
+        if (['written', 'manual_hosxp'].includes(item.closeInfo?.state)) {
+          summary.closedRights += 1;
+        }
       } else if (item.queueStatus === 'blocked_temp_person') {
         summary.blockedTemp += 1;
       }

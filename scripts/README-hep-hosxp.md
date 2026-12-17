@@ -105,3 +105,54 @@ Remove-Item Env:HOSXP_IMPORT_ENABLED
 
 - ตัวรันอัตโนมัติ Windows Task Scheduler `\Nonsawang-FIT-AutoImport` (`scripts/hosxp-fit-auto.cjs`) จะเรียก `scripts/hosxp-hep-auto.cjs` ต่อจากคิว FIT และ Screening 2570 ทุก 1 นาที (รอบละไม่เกิน 5 คน)
 - หากต้องการปิดการส่ง HBV/HCV อัตโนมัติชั่วคราว (โดยไม่กระทบ FIT หรือ Screening 2570) ให้เพิ่ม `"hepEnabled": false` ลงในไฟล์ `lan-runtime/auto.json`
+
+---
+
+## 7. ปิดสิทธิ์ สปสช. (Close Rights & Authen Writeback — ระยะที่ 3)
+
+ระบบปิดสิทธิ์ HBV/HCV ใช้รหัสบริการ **`PG0060001`** (`nhso-claim-detail`) ยอด **`50.00` บาท** (ตรวจ 1 ตัว หรือกรณีข้ามตัวเดิม) หรือ **`100.00` บาท** (ตรวจคู่ HBV + HCV) โดยตรวจสอบยอดจริงจาก `survey_hep_import_ledger`, `opitemrece` และ `vn_stat` ก่อนยิง API สปสช. และเขียน `authen_code` กลับ `visit_pttype.auth_code` อัตโนมัติ
+
+### 7.1 ติดตั้งตาราง `survey_hep_close_ledger` (ครั้งเดียวบน HOSxP)
+
+เปิด **HOSxP PCU → SQL Query** วางคำสั่งจาก [hosxp-hep-close-ledger.sql](./hosxp-hep-close-ledger.sql) ด้านล่าง (ไม่มี `--` และไม่มี `;`) แล้วกด **`Exec`**:
+
+```sql
+CREATE TABLE IF NOT EXISTS survey_hep_close_ledger (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  intent_id CHAR(36) NOT NULL,
+  person_id VARCHAR(32) NOT NULL,
+  zone VARCHAR(16) NOT NULL,
+  hcode VARCHAR(5) NOT NULL,
+  vn VARCHAR(13) NOT NULL,
+  service_code VARCHAR(32) NOT NULL,
+  request_hash CHAR(64) NOT NULL,
+  transaction_id CHAR(36) NOT NULL,
+  owner_id CHAR(36) NOT NULL,
+  state VARCHAR(24) NOT NULL,
+  total_amount INT NOT NULL,
+  seq VARCHAR(100) NULL,
+  authen_code VARCHAR(100) NULL,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  UNIQUE KEY survey_hep_close_intent (intent_id),
+  UNIQUE KEY survey_hep_close_tx (transaction_id),
+  UNIQUE KEY survey_hep_close_visit (zone, hcode, vn, service_code),
+  KEY survey_hep_close_person (person_id),
+  KEY survey_hep_close_state (state)
+) ENGINE=InnoDB
+```
+
+จากนั้นรัน `node scripts/hosxp-hep-preflight.cjs` เพื่อตรวจว่า `"closeLedgerInstalled": true` และ `"readyToClose": true`
+
+### 7.2 ขั้นตอนใช้งานสำหรับเจ้าหน้าที่ (วันเดียวกันกับที่คัดกรอง)
+
+1. บนหน้า **`/screening`** (แท็บ `ไวรัสตับอักเสบ B/C`) บันทึกผลแยก HBV/HCV ของวันนี้
+2. ในกล่อง **ปิดสิทธิ์โดยเจ้าหน้าที่ (สปสช.)** กด **⚡ อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที**
+3. รอตัวเชื่อม LAN สร้าง VN ภายใน ~1 นาที แล้วกด **รีเฟรชสถานะความพร้อม / เลข VN**
+4. เสียบบัตรประชาชนผู้รับบริการ กด **1. อ่านบัตรเพื่อตรวจผู้รับบริการ** → ตรวจสอบผลและยอดเงิน (`50.00` หรือ `100.00` บาท) → ติ๊กยืนยัน → กด **3. ยืนยันเข้าคิวปิดสิทธิ์ HBV/HCV**
+5. ตัวเชื่อม LAN จะยิง API สปสช. และเขียน `authen_code` กลับ `visit_pttype.auth_code` ใน HOSxP อัตโนมัติ (หรือหากปิดสิทธิ์ด้วยมือใน HOSxP GUI ระบบจะตรวจพบและอัปเดตสถานะ `🔐 ปิดสิทธิ์แล้ว` บนเว็บให้อัตโนมัติเช่นกัน)
+
+### 7.3 ปิดระบบปิดสิทธิ์ HBV/HCV อัตโนมัติชั่วคราว
+
+- เพิ่ม `"hepCloseEnabled": false` ลงในไฟล์ `lan-runtime/auto.json` (ไม่กระทบ FIT หรือการนำเข้า HBV/HCV Visit)
+

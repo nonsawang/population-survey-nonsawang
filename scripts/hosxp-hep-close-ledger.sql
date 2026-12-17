@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS survey_hep_close_ledger (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  intent_id CHAR(36) NOT NULL,
+  person_id VARCHAR(32) NOT NULL,
+  zone VARCHAR(16) NOT NULL,
+  hcode VARCHAR(5) NOT NULL,
+  vn VARCHAR(13) NOT NULL,
+  service_code VARCHAR(32) NOT NULL,
+  request_hash CHAR(64) NOT NULL,
+  transaction_id CHAR(36) NOT NULL,
+  owner_id CHAR(36) NOT NULL,
+  state VARCHAR(24) NOT NULL,
+  total_amount INT NOT NULL,
+  seq VARCHAR(100) NULL,
+  authen_code VARCHAR(100) NULL,
+  created_at DATETIME NOT NULL,
+  updated_at DATETIME NOT NULL,
+  UNIQUE KEY survey_hep_close_intent (intent_id),
+  UNIQUE KEY survey_hep_close_tx (transaction_id),
+  UNIQUE KEY survey_hep_close_visit (zone, hcode, vn, service_code),
+  KEY survey_hep_close_person (person_id),
+  KEY survey_hep_close_state (state)
+) ENGINE=InnoDB

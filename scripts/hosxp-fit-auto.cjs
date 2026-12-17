@@ -83,6 +83,10 @@ async function run(config,optionsFile){
    try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-hep-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.hepLimit)||5))}));}
    catch{report.hep_error=true;}
   }
+  if(opt.hepCloseEnabled!==false){
+   try{await db.query('SELECT 1');Object.assign(report,await require('./nhso-hep-close.cjs').reconcile({source,db,config}));}
+   catch{report.hep_close_error=true;}
+  }
   return report;
  }finally{await db.end();}
 }
