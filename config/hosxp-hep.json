@@ -1,0 +1,40 @@
+{
+  "mappingVersion": "hep-20261217",
+  "mapping": {
+    "department": "048",
+    "departmentName": "ฝ่ายส่งเสริมสุขภาพ",
+    "specialty": "15",
+    "specialtyName": "อื่นๆ",
+    "doctor": "0029",
+    "doctorName": "กฤตพล",
+    "diagnosis": "Z115",
+    "pttype": "PP",
+    "destHospcode": "05080",
+    "defaultServicePlaceTypeId": 2,
+    "chiefComplaint": "คัดกรองไวรัสตับอักเสบ B/C",
+    "hbv": {
+      "virus": "HBV",
+      "lab": 10215,
+      "fee": "3905559",
+      "billcode": "36318",
+      "adpType": 15,
+      "adpCode": "36318",
+      "income": "07",
+      "price": 50,
+      "ppPositive": "1B0100",
+      "ppNegative": "1B0101"
+    },
+    "hcv": {
+      "virus": "HCV",
+      "lab": 10216,
+      "fee": "3905560",
+      "billcode": "351425",
+      "adpType": 15,
+      "adpCode": "351425",
+      "income": "07",
+      "price": 50,
+      "ppPositive": "1B0110",
+      "ppNegative": "1B0111"
+    }
+  }
+}

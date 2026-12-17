@@ -16,6 +16,7 @@ import GuidedTour from '@/components/GuidedTour';
 import { GUIDED_TOURS } from '@/lib/guided-tour-config.mjs';
 
 import { searchScreeningPeople, maskedScreeningCid } from '@/lib/screening-search';
+import { buildHepHosxpCodes, HEP_HOSXP_MAPPING } from '@/lib/hep-screening-hosxp.mjs';
 
 const KPI_INFO = {
   HEP:  { name:'คัดกรอง HBV/HCV', icon:'fa-virus', color:'#0891b2', desc:'เกิดก่อน พ.ศ.2535' },
@@ -58,6 +59,11 @@ export default function ScreeningPage() {
   const [selected, setSelected] = useState(null);
   const [result, setResult] = useState('');
   const [screenDate, setScreenDate] = useState(screeningToday);
+  const [hepHbv, setHepHbv] = useState('');
+  const [hepHcv, setHepHcv] = useState('');
+  const [hepPlace, setHepPlace] = useState(2);
+  const [hepDetailLoading, setHepDetailLoading] = useState(false);
+  const [hepLoaded, setHepLoaded] = useState({ hbv: '', hcv: '', place: 2, sourceLabel: '' });
   const [stats, setStats] = useState(null);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -180,7 +186,64 @@ export default function ScreeningPage() {
   }, [user, currentKPI, annualSearched, annualCriteria, annualPage, annualRefresh]);
 
   useEffect(() => { if (!loading && !user) router.push('/login'); }, [user, loading, router]);
-  const dirty=selected && (result!==(selected.hasResult?selected.status:'') || screenDate!==(selected.screenDate && selected.screenDate!=='-'?selected.screenDate:screeningToday()));
+  useEffect(() => {
+    if (!user || user.role === 'vhv' || currentKPI !== 'HEP' || !selected?.personId) return;
+    let active = true;
+    const controller = new AbortController();
+    setHepHbv('');
+    setHepHcv('');
+    setHepPlace(2);
+    setHepLoaded({ hbv: '', hcv: '', place: 2, sourceLabel: '' });
+    setHepDetailLoading(true);
+    fetch(`/api/hep-screening?personId=${encodeURIComponent(selected.personId)}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then((res) => res.json().then((j) => ({ ok: res.ok, j })))
+      .then(({ ok, j }) => {
+        if (!active || !ok || !j?.ok || !j.item) return;
+        const nextHbv = j.item.hbvResult || '';
+        const nextHcv = j.item.hcvResult || '';
+        const nextPlace = Number(j.item.servicePlaceTypeId) === 1 ? 1 : 2;
+        setHepHbv(nextHbv);
+        setHepHcv(nextHcv);
+        setHepPlace(nextPlace);
+        setHepLoaded({
+          hbv: nextHbv,
+          hcv: nextHcv,
+          place: nextPlace,
+          sourceLabel: j.item.sourceLabel || '',
+        });
+        if (j.item.screenDate && (!selected.screenDate || selected.screenDate === '-')) {
+          setScreenDate(j.item.screenDate);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setHepDetailLoading(false);
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [user, currentKPI, selected?.personId]);
+
+  const hepHosxpPreview = useMemo(
+    () => buildHepHosxpCodes({ hbvResult: hepHbv, hcvResult: hepHcv }),
+    [hepHbv, hepHcv]
+  );
+
+  const dirty =
+    selected &&
+    (currentKPI === 'HEP'
+      ? hepHbv !== hepLoaded.hbv ||
+        hepHcv !== hepLoaded.hcv ||
+        hepPlace !== hepLoaded.place ||
+        screenDate !==
+          (selected.screenDate && selected.screenDate !== '-' ? selected.screenDate : screeningToday())
+      : result !== (selected.hasResult ? selected.status : '') ||
+        screenDate !==
+          (selected.screenDate && selected.screenDate !== '-' ? selected.screenDate : screeningToday()));
   const canLeave=()=>!dirty||window.confirm('มีผลที่ยังไม่ได้บันทึก ต้องการออกจากรายการนี้หรือไม่?');
   useEffect(()=>{if(selected)formRef.current?.scrollIntoView({behavior:'smooth',block:'start'});},[selected?.personId]);
   const handleReadCard=async()=>{
@@ -253,6 +316,44 @@ export default function ScreeningPage() {
     if(saveLock.current) return; saveLock.current=true;
     setSaving(true); setSaveMessage('');setSaveOk(false);
     try {
+      if (currentKPI === 'HEP') {
+        const res = await fetch('/api/hep-screening', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'save_detail',
+            personId: selected?.personId,
+            hbvResult: hepHbv,
+            hcvResult: hepHcv,
+            screenDate,
+            servicePlaceTypeId: hepPlace,
+          }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j?.ok) {
+          throw new Error(j?.error || 'บันทึกผลคัดกรอง HBV/HCV ไม่สำเร็จ');
+        }
+        setResult(j.combinedResult);
+        setHepLoaded({
+          hbv: j.hbvResult,
+          hcv: j.hcvResult,
+          place: j.servicePlaceTypeId,
+          sourceLabel: 'หน้าคัดกรอง HBV/HCV',
+        });
+        setSelected((p) => ({
+          ...p,
+          status: j.combinedResult,
+          screenDate: j.screenDate,
+          hasResult: true,
+        }));
+        setRetry((n) => n + 1);
+        setSaveOk(true);
+        const hbvText = j.hbvResult === 'positive' ? 'บวก' : j.hbvResult === 'negative' ? 'ลบ' : 'ไม่ได้ตรวจ';
+        const hcvText = j.hcvResult === 'positive' ? 'บวก' : j.hcvResult === 'negative' ? 'ลบ' : 'ไม่ได้ตรวจ';
+        setSaveMessage(`บันทึกผลแยก HBV (${hbvText}) / HCV (${hcvText}) สำเร็จ และอัปเดตคิวส่ง HOSxP แล้ว`);
+        return;
+      }
       const row=await saveRef.current({personId:selected?.personId,type:currentKPI,result,date:screenDate});
       if(!row) return;
       setSelected(p=>({...p,status:result,screenDate,hasResult:true}));
@@ -698,12 +799,145 @@ export default function ScreeningPage() {
                     </div>
                     {selected.eligible === false && <div className="alert alert-warning" role="status">{selected.name} ไม่ใช่กลุ่มเป้าหมายในการคัดกรอง {KPI_INFO[currentKPI].name} ตามเกณฑ์อายุ เพศ หรือสถานะทะเบียน สามารถบันทึกผลการคัดกรองจริงได้</div>}<p className="small mb-3">เลขบัตรประชาชน <strong>{selected.cid}</strong> • ตรวจสอบชื่อและเลขบัตรก่อนบันทึกผล</p>
                     <div className="row g-3">
-                      <div className="col-md-6">
-                        <fieldset disabled={saving}><legend className="form-label fw-bold fs-6">ผลการคัดกรอง *</legend><div className="screening-result-options">{(currentKPI==='CHILD'?['สมวัย','ไม่สมวัย']:['ปกติ','ผิดปกติ']).map((value,index)=><label key={value} className={result===value?'screening-result-option is-selected':'screening-result-option'}><input type="radio" name="screening-result" value={value} checked={result===value} onChange={()=>{setResult(value);setSaveMessage('');setSaveOk(false);}}/><span>{index===0?'✓':'!'} {value}</span></label>)}</div></fieldset>
-                      </div>
-                      <div className="col-md-6">
+                      {currentKPI === 'HEP' ? (
+                        <div className="col-12 col-md-7">
+                          <div className="d-flex justify-content-between align-items-center mb-2">
+                            <span className="form-label fw-bold fs-6 mb-0">
+                              ผลการตรวจแยก HBV / HCV *
+                            </span>
+                            {hepDetailLoading ? (
+                              <span className="small text-muted">
+                                <span className="spinner-border spinner-border-sm me-1" />
+                                กำลังโหลดผลเดิม...
+                              </span>
+                            ) : hepLoaded.sourceLabel ? (
+                              <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle">
+                                แหล่งเดิม: {hepLoaded.sourceLabel}
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <div className="border rounded-3 p-2 mb-2 bg-light">
+                            <div className="small fw-bold text-dark mb-1">
+                              ไวรัสตับอักเสบ B (HBsAg • Lab {HEP_HOSXP_MAPPING.hbv.labCode} •{' '}
+                              {HEP_HOSXP_MAPPING.hbv.price} บ.)
+                            </div>
+                            <div className="btn-group btn-group-sm w-100" role="group" aria-label="ผลตรวจ HBV">
+                              {[
+                                { val: '', label: 'ไม่ได้ตรวจ', activeCls: 'btn-secondary' },
+                                { val: 'negative', label: '✓ ผลลบ (1B0101)', activeCls: 'btn-success' },
+                                { val: 'positive', label: '! ผลบวก (1B0100)', activeCls: 'btn-danger' },
+                              ].map((opt) => (
+                                <button
+                                  key={opt.label}
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => {
+                                    setHepHbv(opt.val);
+                                    setSaveMessage('');
+                                    setSaveOk(false);
+                                  }}
+                                  className={`btn fw-semibold ${
+                                    hepHbv === opt.val ? opt.activeCls : 'btn-outline-secondary bg-white'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="border rounded-3 p-2 mb-2 bg-light">
+                            <div className="small fw-bold text-dark mb-1">
+                              ไวรัสตับอักเสบ C (Anti-HCV • Lab {HEP_HOSXP_MAPPING.hcv.labCode} •{' '}
+                              {HEP_HOSXP_MAPPING.hcv.price} บ.)
+                            </div>
+                            <div className="btn-group btn-group-sm w-100" role="group" aria-label="ผลตรวจ HCV">
+                              {[
+                                { val: '', label: 'ไม่ได้ตรวจ', activeCls: 'btn-secondary' },
+                                { val: 'negative', label: '✓ ผลลบ (1B0111)', activeCls: 'btn-success' },
+                                { val: 'positive', label: '! ผลบวก (1B0110)', activeCls: 'btn-danger' },
+                              ].map((opt) => (
+                                <button
+                                  key={opt.label}
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => {
+                                    setHepHcv(opt.val);
+                                    setSaveMessage('');
+                                    setSaveOk(false);
+                                  }}
+                                  className={`btn fw-semibold ${
+                                    hepHcv === opt.val ? opt.activeCls : 'btn-outline-secondary bg-white'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {(hepHbv || hepHcv) && (
+                            <div className="border rounded-3 p-2 bg-white small">
+                              <div className="d-flex flex-wrap gap-1 align-items-center">
+                                <span className="fw-bold text-primary">ชุดรหัส HOSxP:</span>
+                                <span className="badge bg-light text-dark border">
+                                  Dx {hepHosxpPreview.diagnosis} ({hepHosxpPreview.pttype})
+                                </span>
+                                <span className="badge bg-light text-dark border">
+                                  Lab {hepHosxpPreview.labCodes.join(', ')}
+                                </span>
+                                <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle">
+                                  1B: {hepHosxpPreview.ppCodes.join(', ')}
+                                </span>
+                                <span className="badge bg-success-subtle text-success border border-success-subtle">
+                                  ค่าบริการ {hepHosxpPreview.estimatedPrice} บาท
+                                </span>
+                              </div>
+                            </div>
+                          )}
+
+                          {(hepHbv === 'positive' || hepHcv === 'positive') && (
+                            <div className="alert alert-danger py-2 px-3 small mt-2 mb-0" role="alert">
+                              ⚠️ พบผลบวก — ต้องส่งต่อ / นัดเจาะตรวจยืนยัน Viral Load ตามแนวทางรักษา
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="col-md-6">
+                          <fieldset disabled={saving}><legend className="form-label fw-bold fs-6">ผลการคัดกรอง *</legend><div className="screening-result-options">{(currentKPI==='CHILD'?['สมวัย','ไม่สมวัย']:['ปกติ','ผิดปกติ']).map((value,index)=><label key={value} className={result===value?'screening-result-option is-selected':'screening-result-option'}><input type="radio" name="screening-result" value={value} checked={result===value} onChange={()=>{setResult(value);setSaveMessage('');setSaveOk(false);}}/><span>{index===0?'✓':'!'} {value}</span></label>)}</div></fieldset>
+                        </div>
+                      )}
+                      <div className={currentKPI === 'HEP' ? 'col-12 col-md-5' : 'col-md-6'}>
                         <label htmlFor="screening-date" className="form-label fw-bold"><i className="fa-solid fa-calendar"/> วันที่คัดกรองจริง</label>
                         <input id="screening-date" type="date" max={screeningToday()} disabled={saving} className="form-control form-control-lg" value={screenDate} onChange={e => {setScreenDate(e.target.value);setSaveMessage('');setSaveOk(false);}} />
+                        {currentKPI === 'HEP' && (
+                          <div className="mt-3">
+                            <label htmlFor="hep-place" className="form-label fw-bold small">
+                              สถานที่คัดกรอง (PP Special)
+                            </label>
+                            <select
+                              id="hep-place"
+                              className="form-select form-select-sm"
+                              disabled={saving}
+                              value={hepPlace}
+                              onChange={(e) => {
+                                setHepPlace(Number(e.target.value) === 1 ? 1 : 2);
+                                setSaveMessage('');
+                                setSaveOk(false);
+                              }}
+                            >
+                              <option value={2}>2 — นอกสถานบริการ (เชิงรุกชุมชน)</option>
+                              <option value={1}>1 — ในสถานบริการ (รพ.สต.)</option>
+                            </select>
+                            <div className="small text-muted mt-2">
+                              ตรวจสอบคิวส่งเข้า HOSxP ได้ที่หน้า{' '}
+                              <a href="/hosxp-review#hep-queue" className="fw-semibold">
+                                ตรวจสอบก่อนส่ง HOSxP
+                              </a>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                     {saveMessage && <div className={saveOk?"alert alert-success mt-3":"alert alert-danger mt-3"} role={saveOk?"status":"alert"}>{saveMessage}</div>}
@@ -713,7 +947,7 @@ export default function ScreeningPage() {
                       </button>
                       <div className="d-flex gap-2 ms-auto">
                         <button className="btn btn-secondary rounded-pill" disabled={saving} onClick={() => {if(canLeave())setSelected(null);}}><i className="fa-solid fa-arrow-left me-1"/> {saveOk?'ค้นหาคนถัดไป':'กลับรายชื่อ'}</button>
-                        <button className="btn btn-success btn-lg rounded-pill px-4" onClick={handleSave} disabled={saving||!result||!screenDate||(saveOk&&!dirty)}>
+                        <button className="btn btn-success btn-lg rounded-pill px-4" onClick={handleSave} disabled={saving||(currentKPI==='HEP'?((!hepHbv && !hepHcv)||!screenDate||(saveOk&&!dirty)):(!result||!screenDate||(saveOk&&!dirty)))}>
                           {saving ? <><span className="spinner-border spinner-border-sm me-1"/>บันทึก...</> : <><i className="fa-solid fa-save me-1"/> บันทึกผล</>}
                         </button>
                       </div>
