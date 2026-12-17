@@ -388,7 +388,7 @@ async function run() {
     assert.equal(loaded.input.privilegeAmount, 100);
   }
 
-  // Single HBV (50 THB)
+  // Single HBV (50 THB) with fallback from patient pttype.hipdata_code='LGO' when authenRows is empty
   {
     const db = makeCloseFakeDb({
       importRows: [baseImportRows[0]],
@@ -396,9 +396,18 @@ async function run() {
       labRows: [{ lab_items_code: 10215, lab_order_result: 'Negative' }],
       feeRows: [{ icode: '3905559', qty: 1, unitprice: 50, sum_price: 50 }],
       vnStatRow: { paid_money: 0, uc_money: 50, income: 50 },
+      authenRows: [],
+      patientFallbackRows: [{ maininscl: 'LGO' }],
     });
-    const loaded = await hepClose.loadHepCloseInput({ db, intent: baseIntent, config: cfgObj, now: fixedNow });
+    const loaded = await hepClose.loadHepCloseInput({
+      db,
+      intent: baseIntent,
+      config: cfgObj,
+      now: fixedNow,
+      allowPatientEntitlementFallback: true,
+    });
     assert.equal(loaded.totalAmount, 50);
+    assert.equal(loaded.input.mainInsclCode, 'LGO');
   }
 
   // Validation error gates

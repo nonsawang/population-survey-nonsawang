@@ -157,7 +157,7 @@ async function loadHepCloseInput({
   );
   if ((!rights || rights.length === 0) && allowPatientEntitlementFallback) {
     const [ptRows] = await db.execute(
-      "SELECT DISTINCT COALESCE(NULLIF(TRIM(t.nhso_code),''),TRIM(p.pttype)) AS maininscl FROM patient p LEFT JOIN pttype t ON t.pttype=p.pttype WHERE p.cid=?",
+      "SELECT DISTINCT COALESCE(NULLIF(TRIM(t.hipdata_code),''),NULLIF(TRIM(t.nhso_code),''),TRIM(p.pttype)) AS maininscl FROM patient p LEFT JOIN pttype t ON t.pttype=p.pttype WHERE p.cid=?",
       [intent.cardCid]
     );
     if (ptRows?.length === 1 && VALID_MAIN_INSCL.has(ptRows[0].maininscl)) {
@@ -452,7 +452,12 @@ async function reconcile({
             closureId: res.closureId || null,
           });
         }
-      } catch {
+      } catch (err) {
+        const safeCode =
+          typeof err?.message === 'string' && /^[A-Z][A-Z0-9_]{1,80}$/.test(err.message)
+            ? err.message
+            : 'HEP_CLOSE_FAILED';
+        summary.hep_close_last_error = safeCode;
         // Keep pending/reconcile safely for operator inspection.
       }
     }

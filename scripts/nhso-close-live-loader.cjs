@@ -16,7 +16,7 @@ async function loadCloseInput({client,db,intentId,config,now=Date.now(),allowPat
  // Require actual same-day entitlement evidence; PP is not an insurance code.
  let rights;if(agentEvidence){if(agentEvidence.pid!==snapshot.cid||!Number.isFinite(Date.parse(agentEvidence.expires_at))||Date.parse(agentEvidence.expires_at)<=now||agentEvidence.state!=='ready')throw Error('FRESH_ENTITLEMENT_REQUIRED');rights=[{maininscl:agentEvidence.main_inscl}];}else [rights]=await db.execute("SELECT DISTINCT maininscl FROM nhso_authencode WHERE pid=? AND created_date>=? AND created_date<DATE_ADD(?,INTERVAL 1 DAY) AND maininscl IS NOT NULL AND maininscl<>''",[snapshot.cid,snapshot.screen_date,snapshot.screen_date]);
  if((!rights||rights.length===0)&&allowPatientEntitlementFallback){
-  const [ptRows]=await db.execute("SELECT DISTINCT COALESCE(NULLIF(TRIM(t.nhso_code),''),TRIM(p.pttype)) AS maininscl FROM patient p LEFT JOIN pttype t ON t.pttype=p.pttype WHERE p.cid=?",[snapshot.cid]);
+  const [ptRows]=await db.execute("SELECT DISTINCT COALESCE(NULLIF(TRIM(t.hipdata_code),''),NULLIF(TRIM(t.nhso_code),''),TRIM(p.pttype)) AS maininscl FROM patient p LEFT JOIN pttype t ON t.pttype=p.pttype WHERE p.cid=?",[snapshot.cid]);
   if(ptRows?.length===1&&['UCS','WEL','OFC','LGO','SSS','OTH','COR'].includes(ptRows[0].maininscl))rights=ptRows;
  }
  if(rights.length!==1||!['UCS','WEL','OFC','LGO','SSS','OTH','COR'].includes(rights[0].maininscl))throw Error('SAME_DAY_ENTITLEMENT_REQUIRED');
