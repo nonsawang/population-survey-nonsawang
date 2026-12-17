@@ -633,6 +633,75 @@ async function run() {
     assert.equal(det.authenCode, 'PPGUI999');
   }
 
+  // Reconcile closeLimit bounding test (4 pending intents: closeLimit=2 sends 2; default 10 sends remaining)
+  {
+    const logsOut = [];
+    const multiLogs = [1, 2, 3, 4].map((n) => ({
+      id: 100 + n,
+      target_id: `000900${n}`,
+      created_at: new Date(fixedNow).toISOString(),
+      details: JSON.stringify({
+        intentId: `00000000-0000-4000-8000-00000000020${n}`,
+        personId: `000900${n}`,
+        vn: `69121710051${n}`,
+        screenDate: today,
+        cardCid: VALID_PID,
+        actorId: 'actor-1',
+        state: 'pending',
+      }),
+    }));
+    let sentCount = 0;
+    const db = makeCloseFakeDb({ closeLedgerInstalled: true });
+    const origExec = db.execute.bind(db);
+    db.execute = async (sql, args = []) => {
+      if (sql.startsWith('SELECT vn, person_id') && args[1]) {
+        return [[{ vn: args[0], person_id: args[1], virus_type: 'HBV', lab_order_number: 2001, lab_result: 'Negative', fee_code: '3905559', screen_date: today }]];
+      }
+      if (sql.startsWith('SELECT o.vn, o.hn, o.vstdate')) {
+        return [[{ vn: args[0], hn: '0009001', vstdate: today, vsttime: '10:05:10', pttype: 'PP', cid: VALID_PID, rights: 1, closed: 0, total: 50 }]];
+      }
+      if (sql.startsWith('SELECT lab_items_code')) return [[{ lab_items_code: 10215, lab_order_result: 'Negative' }]];
+      if (sql.startsWith('SELECT icode, qty')) return [[{ icode: '3905559', qty: 1, unitprice: 50, sum_price: 50 }]];
+      if (sql.startsWith('SELECT paid_money')) return [[{ paid_money: 0, uc_money: 50, income: 50 }]];
+      return origExec(sql, args);
+    };
+    const rBounded = await hepClose.reconcile({
+      source: makeFakeSupabase({ intentLogs: multiLogs, insertedLogs: logsOut }),
+      db,
+      config: { NHSO_HCODE: '05080', NHSO_CLOSE_LIVE_ENABLED: 'true', NHSO_CLOSE_TOKEN: 'tok-live', NHSO_SOURCE_ID: 'HOSxP' },
+      closeLimit: 2,
+      receipts: { save: async () => {} },
+      now: () => fixedNow,
+      resolveRecorderFn: async () => VALID_RECORDER,
+      fetchImpl: async () => {
+        sentCount += 1;
+        return new Response(JSON.stringify({ seq: String(900 + sentCount), authenCode: `PP90${sentCount}` }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    assert.equal(rBounded.hep_close_sent, 2);
+
+    sentCount = 0;
+    const rDefault10 = await hepClose.reconcile({
+      source: makeFakeSupabase({ intentLogs: multiLogs, insertedLogs: [] }),
+      db: { ...db, execute: db.execute, beginTransaction: db.beginTransaction, commit: db.commit, rollback: db.rollback },
+      config: { NHSO_HCODE: '05080', NHSO_CLOSE_LIVE_ENABLED: 'true', NHSO_CLOSE_TOKEN: 'tok-live', NHSO_SOURCE_ID: 'HOSxP' },
+      receipts: { save: async () => {} },
+      now: () => fixedNow,
+      resolveRecorderFn: async () => VALID_RECORDER,
+      fetchImpl: async () => {
+        sentCount += 1;
+        return new Response(JSON.stringify({ seq: String(950 + sentCount), authenCode: `PP95${sentCount}` }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      },
+    });
+    assert.equal(rDefault10.hep_close_sent, 2); // remaining 2 of 4 since first 2 already reserved in ledger!
+  }
+
   console.log('PASS: hosxp-hep-phase3');
 }
 

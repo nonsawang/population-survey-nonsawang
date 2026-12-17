@@ -68,9 +68,10 @@ async function readHosxpNhsoToken(db){
   return '';
  }
 }
-async function reconcile({source,db,config}={}){
+async function reconcile({source,db,config,closeLimit=10}={}){
  const summary={close_sent:0,close_written:0};
  if(!source||!db)return summary;
+ const maxClose=Math.min(10,Math.max(1,Number(closeLimit)||10));
  const hcode=config?.NHSO_HCODE||'05080';
  let token=String(config?.NHSO_CLOSE_TOKEN||config?.NHSO_TOKEN||'').trim();
  if(!token){
@@ -94,9 +95,9 @@ async function reconcile({source,db,config}={}){
    .eq('state','pending')
    .eq('transport','direct')
    .order('requested_at',{ascending:true})
-   .limit(3);
+   .limit(maxClose);
   let pendingResult=await pendingQuery;
-  if(['42703','PGRST204'].includes(pendingResult.error?.code)){pendingResult=await source.from('fit_close_intents').select('id,preparation_id,vn,state').eq('state','pending').order('requested_at',{ascending:true}).limit(3);}
+  if(['42703','PGRST204'].includes(pendingResult.error?.code)){pendingResult=await source.from('fit_close_intents').select('id,preparation_id,vn,state').eq('state','pending').order('requested_at',{ascending:true}).limit(maxClose);}
   if(pendingResult.error)throw Error('CLOSE_QUEUE_READ_FAILED');
   const pendingIntents=pendingResult.data;
 
@@ -134,7 +135,7 @@ async function reconcile({source,db,config}={}){
   .select('id,preparation_id,vn,state,closure_id')
   .in('state',['reserved','confirmed'])
   .not('closure_id','is',null)
-  .limit(10);
+  .limit(20);
 
  for(const intent of readyIntents||[]){
   try{

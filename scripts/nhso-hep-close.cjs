@@ -328,6 +328,7 @@ async function reconcile({
   source,
   db,
   config,
+  closeLimit = 10,
   receipts: injectedReceipts = null,
   fetchImpl = globalThis.fetch,
   now = () => Date.now(),
@@ -386,9 +387,10 @@ async function reconcile({
   if (!token) token = await readHosxpNhsoToken(db);
   const liveEnabled = config?.NHSO_CLOSE_LIVE_ENABLED === 'true' && Boolean(token);
 
+  const maxClose = Math.min(10, Math.max(1, Number(closeLimit) || 10));
   const pendingIntents = [...latestByKey.values()]
     .filter((i) => i.state === 'pending' && i.screenDate === today)
-    .slice(0, 3);
+    .slice(0, maxClose);
 
   if (liveEnabled && pendingIntents.length > 0) {
     let receipts = injectedReceipts;
@@ -465,7 +467,7 @@ async function reconcile({
 
   // Phase B: Write confirmed NHSO closure authen_code back to HOSxP visit_pttype.auth_code.
   const [confirmedRows] = await db.execute(
-    "SELECT id, intent_id, person_id, zone, hcode, vn, service_code, total_amount, seq, authen_code FROM survey_hep_close_ledger WHERE state='confirmed' AND authen_code IS NOT NULL ORDER BY updated_at ASC LIMIT 10"
+    "SELECT id, intent_id, person_id, zone, hcode, vn, service_code, total_amount, seq, authen_code FROM survey_hep_close_ledger WHERE state='confirmed' AND authen_code IS NOT NULL ORDER BY updated_at ASC LIMIT 20"
   );
   for (const row of confirmedRows || []) {
     try {
@@ -538,7 +540,7 @@ async function reconcile({
 
   let observedChecked = 0;
   for (const s of syncedByPid.values()) {
-    if (observedChecked >= 5) break;
+    if (observedChecked >= 10) break;
     const existing = latestByKey.get(`${s.personId}::${s.hosxpVn}`);
     if (existing && ['written', 'manual_hosxp'].includes(existing.state)) continue;
     observedChecked += 1;

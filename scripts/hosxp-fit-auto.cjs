@@ -65,7 +65,7 @@ async function run(config,optionsFile){
    return main({...config,HOSXP_IMPORT_ENABLED:'true'},['--job='+id,'--write','--confirm-fit-write']);
   }});
   // Process pending NHSO close-rights intents and write confirmed authen_code back to HOSxP.
-  try{Object.assign(report,await require('./nhso-close-live-loader.cjs').reconcile({source,db,config}));}
+  try{Object.assign(report,await require('./nhso-close-live-loader.cjs').reconcile({source,db,config,closeLimit:Math.min(10,Math.max(1,Number(opt.closeLimit)||10))}));}
   catch{report.close_rights_error=true;}
   // Previously imported visits may acquire Authen/finance references later in HOSxP.
   // Refresh evidence without modifying clinical or financial records.
@@ -80,11 +80,11 @@ async function run(config,optionsFile){
    catch{report.s2570_error=true;}
   }
   if(opt.hepEnabled!==false){
-   try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-hep-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.hepLimit)||5))}));}
+   try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-hep-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.hepLimit)||10))}));}
    catch{report.hep_error=true;}
   }
   if(opt.hepCloseEnabled!==false){
-   try{await db.query('SELECT 1');Object.assign(report,await require('./nhso-hep-close.cjs').reconcile({source,db,config}));}
+   try{await db.query('SELECT 1');Object.assign(report,await require('./nhso-hep-close.cjs').reconcile({source,db,config,closeLimit:Math.min(10,Math.max(1,Number(opt.hepCloseLimit)||10))}));}
    catch{report.hep_close_error=true;}
   }
   return report;
