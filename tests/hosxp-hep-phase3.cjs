@@ -247,6 +247,17 @@ async function run() {
     });
   }
 
+  // Verify FIT readiness query uses existing columns (payload instead of non-existent lab_result column)
+  const readinessSrc = read('app/api/close-rights/readiness/route.js');
+  assert(
+    readinessSrc.includes("select('id,state,payload,prepared_at')"),
+    'readiness route must select payload from hosxp_fit_preparations'
+  );
+  assert(
+    !readinessSrc.includes("select('id,state,lab_result,prepared_at')"),
+    'readiness route must not select non-existent lab_result column'
+  );
+
   // 2. Service config & price checks
   assert.equal(
     resolveCloseService(closeServicesConfig, {

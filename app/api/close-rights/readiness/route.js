@@ -105,7 +105,7 @@ export async function POST(request) {
 
         const { data: prepData } = await sb
           .from('hosxp_fit_preparations')
-          .select('id,state,lab_result,prepared_at')
+          .select('id,state,payload,prepared_at')
           .eq('history_id', latest.id)
           .maybeSingle();
         prep = prepData || null;
@@ -175,7 +175,7 @@ export async function POST(request) {
         isPrepared,
         preparationId: prep?.id || null,
         labResult:
-          prep?.lab_result ||
+          prep?.payload?.lab_result ||
           (latest?.result === 'ปกติ' ? 'Negative' : latest?.result === 'ผิดปกติ' ? 'Positive' : null),
         isImported,
         vn: importRow?.vn || intentRow?.vn || null,
