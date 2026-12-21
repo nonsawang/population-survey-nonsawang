@@ -278,20 +278,32 @@ async function writeDentalAttempt(
       [ledgerKey]
     );
     if (old.length > 0) {
-      if (old[0].payload_hash !== hash || old[0].policy_version !== cfg.policyVersion) {
-        fail('REPLAY_PAYLOAD_CHANGED');
+      const [liveOvst] = await db.execute('SELECT vn FROM ovst WHERE vn=? LIMIT 1', [old[0].vn]);
+      if (liveOvst.length === 0) {
+        // Visit was deleted in HOSxP — clean orphaned dental_care and stale ledger row, then re-import cleanly.
+        if (old[0].dental_care_id) {
+          await db.execute('DELETE FROM dental_care WHERE dental_care_id=? AND vn=?', [
+            old[0].dental_care_id,
+            old[0].vn,
+          ]);
+        }
+        await db.execute('DELETE FROM survey_dental_import_ledger WHERE ledger_key=?', [ledgerKey]);
+      } else {
+        if (old[0].payload_hash !== hash || old[0].policy_version !== cfg.policyVersion) {
+          fail('REPLAY_PAYLOAD_CHANGED');
+        }
+        await db.commit();
+        committed = true;
+        return {
+          status: 'synced',
+          hosxpVn: old[0].vn,
+          dentalCareId: old[0].dental_care_id,
+          dtmainCount: Number(old[0].dtmain_count || 0),
+          ppSpecialCount: Number(old[0].pp_special_count || 0),
+          personScreenHeadId: old[0].person_screen_head_id || null,
+          replayed: true,
+        };
       }
-      await db.commit();
-      committed = true;
-      return {
-        status: 'synced',
-        hosxpVn: old[0].vn,
-        dentalCareId: old[0].dental_care_id,
-        dtmainCount: Number(old[0].dtmain_count || 0),
-        ppSpecialCount: Number(old[0].pp_special_count || 0),
-        personScreenHeadId: old[0].person_screen_head_id || null,
-        replayed: true,
-      };
     }
 
     await revalidate();

@@ -24,7 +24,7 @@ const CONFLICT_LABELS_TH = Object.freeze({
   HN_LINK_CONFLICT: 'HN ในตาราง person และ patient ของ HOSxP ไม่ตรงกัน',
   INVALID_BIRTH_DATE: 'วันเกิดไม่สอดคล้องกับวันที่ตรวจฟัน',
   VN_COLLISION_RETRY: 'เลข VN ชนกันในวินาทีเดียวกัน กรุณารันใหม่อีกครั้ง',
-  REPLAY_PAYLOAD_CHANGED: 'ผลตรวจฟันถูกแก้ไขหลังจากส่งเข้า Ledger แล้ว',
+  REPLAY_PAYLOAD_CHANGED: 'มี Visit เดิมอยู่ใน HOSxP แล้ว และผลตรวจบนเว็บถูกแก้ไขหลังส่ง (หากต้องการส่งใหม่ ให้ลบ Visit เดิมใน HOSxP ก่อน หรือแก้ตรงใน HOSxP)',
   HN_ALREADY_IMPORTED_THIS_DATE: 'มีบันทึกตรวจฟันใน Ledger ของ HN นี้ในวันเดียวกันแล้ว',
   DTTM_NOT_FOUND: 'ไม่พบรหัสหัตถการ dttm ใน HOSxP',
   PP_MAPPING_CHANGED: 'ไม่พบรหัส PP Special ในตาราง pp_special_type ของ HOSxP',

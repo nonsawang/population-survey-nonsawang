@@ -335,7 +335,7 @@ export default function DentalScreeningHosxpQueue({ user }) {
                   <th>ผลตรวจฟัน</th>
                   <th>รหัสส่ง HOSxP</th>
                   <th>สถานะ</th>
-                  <th className="text-end">จัดการ</th>
+                  <th className="text-end" style={{ minWidth: 145 }}>จัดการ</th>
                 </tr>
               </thead>
               <tbody>
@@ -430,6 +430,7 @@ export default function DentalScreeningHosxpQueue({ user }) {
                             <button
                               type="button"
                               className="btn btn-sm btn-primary fw-semibold"
+                              style={{ whiteSpace: 'nowrap' }}
                               disabled={busy}
                               onClick={() => approveIds([item.id])}
                             >
@@ -441,6 +442,7 @@ export default function DentalScreeningHosxpQueue({ user }) {
                               <button
                                 type="button"
                                 className="btn btn-sm btn-outline-secondary"
+                                style={{ whiteSpace: 'nowrap' }}
                                 disabled={busy}
                                 onClick={() => cancelApprove(item.id)}
                               >

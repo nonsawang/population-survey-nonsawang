@@ -83,7 +83,9 @@ const VALID_CID = makeValidCid('145990000012');
 
   // 4. Transactional mock-MySQL writeDentalVisit test + idempotent replay + payload change block
   const inserted = [];
-  const ledgerRows = [];
+  const deleted = [];
+  let ledgerRows = [];
+  let liveOvstVns = new Set();
   const serials = {
     ovst_diag_id: 10,
     ovst_seq_id: 20,
@@ -102,10 +104,10 @@ const VALID_CID = makeValidCid('145990000012');
       const s = sql.trim();
       if (s.startsWith('SELECT GET_LOCK')) return [[{ ok: 1 }]];
       if (s.startsWith('SELECT RELEASE_LOCK')) return [[{ ok: 1 }]];
-      if (s.includes('FROM survey_dental_import_ledger WHERE ledger_key=')) {
+      if (s.startsWith('SELECT') && s.includes('FROM survey_dental_import_ledger WHERE ledger_key=')) {
         return [ledgerRows.filter((r) => r.ledger_key === params[0])];
       }
-      if (s.includes('FROM survey_dental_import_ledger WHERE hn=')) {
+      if (s.startsWith('SELECT') && s.includes('FROM survey_dental_import_ledger WHERE hn=')) {
         return [ledgerRows.filter((r) => r.hn === params[0] && r.screen_date === params[1])];
       }
       if (s.startsWith('SELECT hn FROM patient WHERE cid=') && s.includes('FOR UPDATE')) {
@@ -137,6 +139,18 @@ const VALID_CID = makeValidCid('145990000012');
           cid: VALID_CID,
         }]];
       }
+      if (s.startsWith('SELECT vn FROM ovst WHERE vn=')) {
+        return [liveOvstVns.has(params[0]) ? [{ vn: params[0] }] : []];
+      }
+      if (s.startsWith('DELETE FROM dental_care WHERE dental_care_id=')) {
+        deleted.push({ table: 'dental_care', id: params[0], vn: params[1] });
+        return [{}];
+      }
+      if (s.startsWith('DELETE FROM survey_dental_import_ledger WHERE ledger_key=')) {
+        deleted.push({ table: 'survey_dental_import_ledger', ledger_key: params[0] });
+        ledgerRows = ledgerRows.filter((r) => r.ledger_key !== params[0]);
+        return [{}];
+      }
       if (s.startsWith('SELECT vn,main_dep,spclty FROM ovst')) return [[]];
       if (s.startsWith('SELECT TIMESTAMPDIFF')) return [[{ y: 12, m: 0, d: 0 }]];
       if (s.startsWith('SELECT pttype,pcode,paidst')) return [[{ pttype: '89', pcode: 'UC', paidst: '02', isuse: 'Y' }]];
@@ -156,6 +170,7 @@ const VALID_CID = makeValidCid('145990000012');
         const cols = m[2].split(',').map((c) => c.replace(/`/g, '').trim());
         const row = Object.fromEntries(cols.map((c, i) => [c, params[i]]));
         inserted.push({ table, row });
+        if (table === 'ovst') liveOvstVns.add(row.vn);
         if (table === 'survey_dental_import_ledger') ledgerRows.push(row);
         return [{}];
       }
@@ -224,7 +239,7 @@ const VALID_CID = makeValidCid('145990000012');
   assert.equal(r2.replayed, true);
   assert.equal(r2.hosxpVn, r1.hosxpVn);
 
-  // Modified payload after ledger write must fail closed
+  // Modified payload after ledger write while Visit still exists must fail closed
   await assert.rejects(
     writeDentalVisit(mockDb, {
       person: samplePerson,
@@ -234,6 +249,20 @@ const VALID_CID = makeValidCid('145990000012');
     }),
     /REPLAY_PAYLOAD_CHANGED/
   );
+
+  // If the HOSxP Visit was deleted, stale ledger + orphaned dental_care are cleaned up and re-imported cleanly
+  liveOvstVns.delete(r1.hosxpVn);
+  const r3 = await writeDentalVisit(mockDb, {
+    person: samplePerson,
+    record: { ...sampleRecord, summary: { ...sampleRecord.summary, pcaries: 3 } },
+    now: () => new Date('2026-12-21T07:33:00Z'),
+    cfg,
+  });
+  assert.equal(r3.status, 'synced');
+  assert.equal(r3.replayed, false);
+  assert.notEqual(r3.hosxpVn, r1.hosxpVn);
+  assert.ok(deleted.some((d) => d.table === 'dental_care' && d.vn === r1.hosxpVn));
+  assert.ok(deleted.some((d) => d.table === 'survey_dental_import_ledger'));
 
   // 5. Auto reconciler respects held set & limit
   const { reconcile } = require('../scripts/hosxp-dental-auto.cjs');
