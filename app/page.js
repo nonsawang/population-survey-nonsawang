@@ -8,7 +8,7 @@ import { supabase } from '@/lib/supabase';
 import { calculateAge, sanitizeInput, validateCID, VALID_MOOS, CHRONIC_LIST } from '@/lib/utils';
 import TopBar from '@/components/TopBar';
 import { writeLog } from '@/lib/logger';
-import { populationStatus, statusUpdate, RESIDENCY_TYPES, DISCHARGE_TYPES } from '@/lib/population-status';
+import { populationStatus, statusUpdate, isSurveyExemptComplete, RESIDENCY_TYPES, DISCHARGE_TYPES } from '@/lib/population-status';
 
 import { readCard } from '@/lib/eform-card.mjs';
 import PersonCard from '@/components/survey/PersonCard';
@@ -171,6 +171,7 @@ export default function SurveyPage() {
 
     const lat = r.latitude !== null && r.latitude !== undefined ? Number(r.latitude) : null;
     const lng = r.longitude !== null && r.longitude !== undefined ? Number(r.longitude) : null;
+    const status = populationStatus(r);
 
     return {
       personId: r.person_id,
@@ -185,10 +186,12 @@ export default function SurveyPage() {
       fullname: (r.title||'')+(r.fname||'')+' '+(r.lname||''),
       age: calculateAge(r.birth_date),
       relation: r.relation||'ไม่ระบุ',
-      residencyType: populationStatus(r).residencyType,
-      dischargeCode: populationStatus(r).dischargeCode,
-      needsStatusReview: populationStatus(r).needsReview,
-      legacyDischarge: populationStatus(r).legacyDischarge,
+      residencyType: status.residencyType,
+      dischargeCode: status.dischargeCode,
+      deceased: status.deceased,
+      statusModelVersion: r.status_model_version ?? null,
+      needsStatusReview: status.needsReview,
+      legacyDischarge: status.legacyDischarge,
       statusSchemaReady: Object.prototype.hasOwnProperty.call(r, 'status_model_version'),
       chronic: r.chronic||'-',
       vhv: r.vhv||'ไม่ระบุ',
@@ -255,6 +258,8 @@ const handleSave = async (personId, newType, relation, chronic, dischargeCode) =
     // The update is already committed; a refresh failure must not undo its UI result.
     setResults(previous => previous?.map(person => person.personId === personId ? {
       ...person, residencyType: newType || '', dischargeCode: String(dischargeCode),
+      deceased: String(dischargeCode) === '1',
+      statusModelVersion: 1,
       relation: sanitizeInput(relation), chronic: chronic || '-',
       needsStatusReview: !newType, legacyDischarge: false,
       surveyExpected: { ...person.surveyExpected, ...statusUpdate(newType,dischargeCode), relation: sanitizeInput(relation), chronic: chronic || '-' },
@@ -771,17 +776,22 @@ const submitVhvChange = async () => {
 
   const isVhv = user.role === 'vhv';
   const validRelations = ['เจ้าบ้าน', 'ผู้อาศัย', 'บุตร/หลาน', 'บิดา/มารดา', 'เขย/สะใภ้', 'เช่าอาศัย', 'อื่นๆ'];
-  const isMemberComplete = (p) =>
-    validRelations.includes(String(p.relation || '').trim()) &&
-    p.chronic &&
-    !['-', 'ไม่ระบุ', 'ยังไม่ระบุ'].includes(String(p.chronic).trim()) &&
-    p.residencyType &&
-    !p.needsStatusReview;
+  const isMemberComplete = (p) => {
+    if (isSurveyExemptComplete(p)) return true;
+    return (
+      validRelations.includes(String(p.relation || '').trim()) &&
+      p.chronic &&
+      !['-', 'ไม่ระบุ', 'ยังไม่ระบุ'].includes(String(p.chronic).trim()) &&
+      p.residencyType &&
+      !p.needsStatusReview
+    );
+  };
 
   const completedCount = (results || []).filter(isMemberComplete).length;
   const remainingCount = (results || []).length - completedCount;
 
   const isMemberConfirmedDone = (p) => {
+    if (isSurveyExemptComplete(p)) return true;
     if (!isMemberComplete(p)) return false;
     const sp = surveyProgress[p.personId];
     return !sp || sp.status === 'complete';

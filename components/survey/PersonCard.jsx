@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect } from 'react';
 import ChronicEditor from './ChronicEditor';
-import { DISCHARGE_TYPES } from '@/lib/population-status';
+import { DISCHARGE_TYPES, surveyOutcomeStatus } from '@/lib/population-status';
 import { swal } from '@/lib/survey-feedback';
 import HosxpStatusSection from './HosxpStatusSection';
 import RiskScreeningSection from './RiskScreeningSection';
@@ -216,20 +216,24 @@ export default function PersonCard({
   };
 
   const activeTransfer = pendingTransfer || person.pendingTransfer || null;
+  const exemptOutcome = surveyOutcomeStatus(person);
 
   // เช็กเฉพาะ 3 หัวข้อหลักที่เปิดให้ อสม. สำรวจจริง (ไม่นำ บุหรี่/สุรา และ OV ที่ปิดรับข้อมูลแล้วมาฟ้องว่าขาด)
+  // ผู้ที่อยู่นอกเขต (Type 4) หรือเสียชีวิต/จำหน่ายแล้ว ให้ถือว่าสำรวจแล้วโดยไม่ต้องฟ้องว่าขาดข้อมูล
   const missingItems = [];
-  if (!RELATIONS.includes(String(relValue || '').trim())) {
-    missingItems.push('สถานะในบ้าน');
-  }
-  if (
-    !person.chronic ||
-    ['-', 'ไม่ระบุ', 'ยังไม่ระบุ'].includes(String(person.chronic).trim())
-  ) {
-    missingItems.push('โรคประจำตัว');
-  }
-  if (!person.residencyType || person.needsStatusReview) {
-    missingItems.push('การอยู่อาศัย');
+  if (!exemptOutcome) {
+    if (!RELATIONS.includes(String(relValue || '').trim())) {
+      missingItems.push('สถานะในบ้าน');
+    }
+    if (
+      !person.chronic ||
+      ['-', 'ไม่ระบุ', 'ยังไม่ระบุ'].includes(String(person.chronic).trim())
+    ) {
+      missingItems.push('โรคประจำตัว');
+    }
+    if (!person.residencyType || person.needsStatusReview) {
+      missingItems.push('การอยู่อาศัย');
+    }
   }
 
   const hasRiskHistory = Boolean(
@@ -275,18 +279,33 @@ export default function PersonCard({
             aria-expanded={expanded}
           >
             {isSlimDone ? (
-              <div className="d-flex align-items-center gap-2 flex-wrap" style={{ minWidth: 0 }}>
-                <span className="fw-semibold text-dark" style={{ fontSize: '.96rem', overflowWrap: 'anywhere' }}>
-                  <span className="text-success me-1 fw-bold">✓</span>
-                  {person.fullname}
-                </span>
-                <span className="text-muted" style={{ fontSize: '.84rem' }}>
-                  ({person.age} ปี)
-                </span>
-                {activeTransfer && (
-                  <span className="badge bg-warning text-dark" style={{ fontSize: '.74rem', borderRadius: 8 }}>
-                    🚚 รอย้าย
+              <div style={{ minWidth: 0 }}>
+                <div className="d-flex align-items-center gap-2 flex-wrap" style={{ minWidth: 0 }}>
+                  <span className="fw-semibold text-dark" style={{ fontSize: '.96rem', overflowWrap: 'anywhere' }}>
+                    <span className="text-success me-1 fw-bold">✓</span>
+                    {person.fullname}
                   </span>
+                  <span className="text-muted" style={{ fontSize: '.84rem' }}>
+                    ({person.age} ปี)
+                  </span>
+                  {exemptOutcome && (
+                    <span
+                      className={`badge px-2 py-1 ${exemptOutcome.badgeClass}`}
+                      style={{ fontSize: '.74rem', borderRadius: 8 }}
+                    >
+                      {exemptOutcome.icon} {exemptOutcome.shortLabel}
+                    </span>
+                  )}
+                  {activeTransfer && (
+                    <span className="badge bg-warning text-dark" style={{ fontSize: '.74rem', borderRadius: 8 }}>
+                      🚚 รอย้าย
+                    </span>
+                  )}
+                </div>
+                {exemptOutcome && (
+                  <div className="text-muted mt-1" style={{ fontSize: '.78rem', overflowWrap: 'anywhere' }}>
+                    {exemptOutcome.detailLabel}
+                  </div>
                 )}
               </div>
             ) : (
@@ -308,7 +327,19 @@ export default function PersonCard({
                 </div>
 
                 <div className="d-flex align-items-center gap-2 flex-wrap mt-1">
-                  {surveyProgress?.status === 'complete' && missingItems.length === 0 ? (
+                  {exemptOutcome ? (
+                    <>
+                      <span className="fw-semibold" style={{ fontSize: '.82rem', color: '#047857' }}>
+                        ✓ สำรวจแล้ว
+                      </span>
+                      <span
+                        className={`badge px-2 py-1 ${exemptOutcome.badgeClass}`}
+                        style={{ fontSize: '.76rem', borderRadius: 8 }}
+                      >
+                        {exemptOutcome.icon} {exemptOutcome.shortLabel}
+                      </span>
+                    </>
+                  ) : surveyProgress?.status === 'complete' && missingItems.length === 0 ? (
                     <span className="fw-semibold" style={{ fontSize: '.82rem', color: '#047857' }}>
                       ✓ สำรวจครบแล้ว
                     </span>
@@ -363,6 +394,11 @@ export default function PersonCard({
                     </span>
                   )}
                 </div>
+                {exemptOutcome && (
+                  <div className="text-muted mt-1" style={{ fontSize: '.78rem', overflowWrap: 'anywhere' }}>
+                    {exemptOutcome.detailLabel}
+                  </div>
+                )}
               </>
             )}
           </button>
@@ -390,7 +426,7 @@ export default function PersonCard({
               {expanded
                 ? 'ย่อเก็บ'
                 : isSlimDone
-                ? screening2570Summary?.screened
+                ? !exemptOutcome && screening2570Summary?.screened
                   ? 'คัดกรอง 70 ✓'
                   : 'เปิดดู'
                 : 'เปิดดู'}
@@ -455,6 +491,20 @@ export default function PersonCard({
 
             {activeTab === 'survey' ? (
               <div>
+                {exemptOutcome && (
+                  <div
+                    className={`p-3 rounded-3 mb-2 ${exemptOutcome.badgeClass}`}
+                    style={{ borderRadius: 14 }}
+                  >
+                    <div className="fw-bold" style={{ fontSize: '.92rem' }}>
+                      {exemptOutcome.icon} {exemptOutcome.detailLabel}
+                    </div>
+                    <div className="small mt-1 opacity-75">
+                      ไม่ต้องกรอกข้อมูลเพิ่มเติมหรือกดยืนยันสำรวจซ้ำ หากบันทึกสถานะผิดพลาดสามารถแก้ไขได้ในข้อ 3 ด้านล่าง
+                    </div>
+                  </div>
+                )}
+
                 {/* กล่องกรอกเลขบัตร 13 หลักและวันเกิด สำหรับผู้ที่ถูกเพิ่มใหม่ (P-...) หรือผู้ที่ยังไม่มีเลขบัตร */}
                 {(isNewWebPerson || !hasValidCid) && (
                   <div
@@ -702,7 +752,32 @@ export default function PersonCard({
                 </div>
 
                 {/* กล่องกดยืนยันสำรวจ (ปุ่มสีเขียวเด่นชัดเจน) */}
-                {(surveyProgress || isStaff) && (
+                {exemptOutcome ? (
+                  <div
+                    className="p-3 rounded-3 border mt-2"
+                    style={{ borderRadius: 14, background: '#ecfdf5', borderColor: '#a7f3d0' }}
+                    aria-live="polite"
+                  >
+                    <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
+                      <div>
+                        <strong style={{ fontSize: '.92rem', color: '#047857' }}>
+                          ✅ ถือว่าสำรวจแล้ว ({exemptOutcome.shortLabel})
+                        </strong>
+                        <div className="small text-muted mt-1">{exemptOutcome.detailLabel}</div>
+                      </div>
+                      {onNextPending && (
+                        <button
+                          type="button"
+                          className="btn btn-outline-primary fw-bold px-3 bg-white"
+                          style={{ minHeight: 42, fontSize: '.9rem', borderRadius: 12 }}
+                          onClick={onNextPending}
+                        >
+                          คนถัดไป ›
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (surveyProgress || isStaff) && (
                   <div
                     className="p-3 rounded-3 border bg-white mt-2"
                     style={{ borderRadius: 14, borderColor: '#d1fae5' }}
@@ -775,6 +850,15 @@ export default function PersonCard({
               </div>
             ) : (
               <div>
+                {exemptOutcome && (
+                  <div
+                    className={`p-3 rounded-3 mb-2 small ${exemptOutcome.badgeClass}`}
+                    style={{ borderRadius: 14 }}
+                  >
+                    {exemptOutcome.icon} บุคคลนี้มีสถานะ <strong>{exemptOutcome.shortLabel}</strong> ปกติไม่ต้องคัดกรองสุขภาพประจำปี 2570
+                  </div>
+                )}
+
                 {/* แท็บที่ 2: คัดกรองภาวะสุขภาพประจำปี 2570 + ประวัติคัดกรองเดิม */}
                 <div
                   className="p-3 rounded-3 border bg-white mb-2"
