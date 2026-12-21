@@ -13,13 +13,21 @@
    - เปิดโปรแกรม **E-Form Agent** (`http://127.0.0.1:8444`) ทิ้งไว้
    - ตรวจสอบว่าไฟล์ `.env.sync` ในโฟลเดอร์โปรเจกต์มี `SUPABASE_URL` (https) และ `SUPABASE_SERVICE_ROLE_KEY` อยู่แล้ว
 
-3. **เปิดโปรแกรมตัวเชื่อมจุดอ่านบัตร**
-   เปิด PowerShell แล้วรัน:
-   ```powershell
-   cd C:\Users\tie_k\population-survey-nonsawang
-   .\scripts\run-remote-card-station.ps1 -Station "desk-1" -Label "จุดลงทะเบียน 1"
-   ```
-   *(ถ้าต้องการปิดโหมดส่งอัตโนมัติ ให้เติม `-NoAutoPush`)*
+3. **เปิดโปรแกรมตัวเชื่อมจุดอ่านบัตร** (เลือกแบบใดแบบหนึ่ง — **ไม่ต้องแก้ PowerShell ExecutionPolicy**):
+   - **แบบแนะนำ — เปิดอัตโนมัติแบบซ่อนหน้าต่างทุกครั้งที่เปิดเครื่อง Windows (ไม่ต้อง Admin):**
+     ```powershell
+     cd C:\Users\tie_k\population-survey-nonsawang
+     node scripts/card-station-autostart.cjs install --station=desk-1 --label="จุดลงทะเบียน 1"
+     ```
+     คำสั่งจัดการเพิ่มเติม:
+     - ตรวจสถานะ & log ล่าสุด: `node scripts/card-station-autostart.cjs status`
+     - สั่งเริ่ม/หยุดทันที: `node scripts/card-station-autostart.cjs start` / `stop`
+     - ยกเลิกการเปิดอัตโนมัติ: `node scripts/card-station-autostart.cjs uninstall`
+   - **แบบเปิดดูหน้าต่างเอง (ชั่วคราว/ออกหน่วย):**
+     ```powershell
+     node scripts/remote-card-station.cjs --station=desk-1 --label="จุดลงทะเบียน 1"
+     ```
+     หรือดับเบิลคลิกไฟล์ `scripts\start-card-station.cmd` *(ถ้าต้องการปิดโหมดส่งอัตโนมัติ ให้เติม `--no-auto-push`)*
 
 ## วิธีใช้งานบนมือถือ / แท็บเล็ต / iPad
 

@@ -413,6 +413,13 @@ export default function ScreeningPage() {
             >
               🩺 คัดกรองภาวะสุขภาพประจำปี 2570 (แบบฟอร์มรวม 22 หมวด + รหัส PP Special)
             </button>
+            <a
+              href="/dental"
+              className="btn btn-outline-success w-100 fw-bold mb-2"
+              style={{ minHeight: 44, borderRadius: 12, fontSize: '.92rem' }}
+            >
+              🦷 คัดกรองตรวจฟันทุกกลุ่มวัย (Odontogram + เตรียมส่ง HOSxP)
+            </a>
             <div className="row g-2">
               {Object.entries(KPI_INFO).map(([key, info]) => (
                 <div className="col-6 col-md-3" key={key}>

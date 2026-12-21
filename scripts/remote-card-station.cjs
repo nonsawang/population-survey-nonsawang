@@ -367,18 +367,27 @@ async function main() {
   const { createClient } = require('@supabase/supabase-js');
   const envFile = path.resolve(__dirname, '../.env.sync');
   const fileCfg = readEnvFile(envFile);
+  const stationJsonPath = path.resolve(__dirname, '../lan-runtime/card-station.json');
+  let savedCfg = {};
+  if (fs.existsSync(stationJsonPath)) {
+    try {
+      savedCfg = JSON.parse(fs.readFileSync(stationJsonPath, 'utf8').replace(/^\uFEFF/, '')) || {};
+    } catch {
+      savedCfg = {};
+    }
+  }
   const cli = parseCliArgs(process.argv.slice(2));
   const defaultHost = os.hostname().replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 40) || 'desk-1';
 
   const cfg = validateStationConfig({
     supabaseUrl: process.env.SUPABASE_URL || fileCfg.SUPABASE_URL || fileCfg.NEXT_PUBLIC_SUPABASE_URL,
     serviceKey: process.env.SUPABASE_SERVICE_ROLE_KEY || fileCfg.SUPABASE_SERVICE_ROLE_KEY,
-    stationId: cli.stationId || process.env.REMOTE_CARD_STATION_ID || fileCfg.REMOTE_CARD_STATION_ID || defaultHost,
-    label: cli.label || process.env.REMOTE_CARD_STATION_LABEL || fileCfg.REMOTE_CARD_STATION_LABEL || `จุดอ่านบัตร ${defaultHost}`,
-    agentUrl: cli.agentUrl || process.env.EFORM_AGENT_URL || fileCfg.EFORM_AGENT_URL || DEFAULT_AGENT_URL,
-    ttlSeconds: cli.ttlSeconds || process.env.REMOTE_CARD_TTL_SECONDS || fileCfg.REMOTE_CARD_TTL_SECONDS || DEFAULT_TTL_SECONDS,
-    pollMs: cli.pollMs || process.env.REMOTE_CARD_POLL_MS || fileCfg.REMOTE_CARD_POLL_MS || 800,
-    autoPush: cli.autoPush !== undefined ? cli.autoPush : fileCfg.REMOTE_CARD_AUTO_PUSH !== 'false',
+    stationId: cli.stationId || process.env.REMOTE_CARD_STATION_ID || savedCfg.stationId || fileCfg.REMOTE_CARD_STATION_ID || defaultHost,
+    label: cli.label || process.env.REMOTE_CARD_STATION_LABEL || savedCfg.label || fileCfg.REMOTE_CARD_STATION_LABEL || `จุดอ่านบัตร ${defaultHost}`,
+    agentUrl: cli.agentUrl || process.env.EFORM_AGENT_URL || savedCfg.agentUrl || fileCfg.EFORM_AGENT_URL || DEFAULT_AGENT_URL,
+    ttlSeconds: cli.ttlSeconds || process.env.REMOTE_CARD_TTL_SECONDS || savedCfg.ttlSeconds || fileCfg.REMOTE_CARD_TTL_SECONDS || DEFAULT_TTL_SECONDS,
+    pollMs: cli.pollMs || process.env.REMOTE_CARD_POLL_MS || savedCfg.pollMs || fileCfg.REMOTE_CARD_POLL_MS || 800,
+    autoPush: cli.autoPush !== undefined ? cli.autoPush : savedCfg.autoPush !== undefined ? Boolean(savedCfg.autoPush) : fileCfg.REMOTE_CARD_AUTO_PUSH !== 'false',
   });
 
   const client = createClient(cfg.supabaseUrl, cfg.serviceKey, {
@@ -418,6 +427,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  readEnvFile,
   validateStationConfig,
   parseEformCardData,
   probeLocalReader,

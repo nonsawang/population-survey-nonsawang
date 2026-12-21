@@ -43,6 +43,7 @@ export default function TopBar() {
         ['/', 'สำรวจครัวเรือน', 'fa-house-user'],
         ['/tracking', 'ติดตามงานสำรวจ', 'fa-list-check'],
         ['/screening', 'คัดกรองรายบุคคล', 'fa-heart-pulse'],
+        ['/dental', 'ตรวจฟัน', 'fa-tooth'],
         ['/map', 'แผนที่', 'fa-map-location-dot'],
         ['/dashboard', 'ภาพรวม', 'fa-chart-pie'],
         ['/vhv-guide', 'คู่มือ อสม.', 'fa-circle-play'],
