@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { closeRightsPrice } from '@/lib/close-rights-prices.mjs';
 import AgentCloseReview from './AgentCloseReview';
-import { readCard } from '@/lib/eform-card.mjs';
+import CardReaderSourceBar from './CardReaderSourceBar';
+import { getSavedCardSource, readCardWithSource } from '@/lib/eform-card.mjs';
 import { validateCID } from '@/lib/utils';
 import { maskedScreeningCid } from '@/lib/screening-search';
 
@@ -34,13 +35,21 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [requested, setRequested] = useState(false);
+  const [cardSource, setCardSource] = useState(() => getSavedCardSource() || { mode: 'local', stationId: '', stationLabel: '', autoListen: false });
+  const [cardVerifiedVia, setCardVerifiedVia] = useState('');
+  const [pollingVn, setPollingVn] = useState(false);
 
   const readinessLock = useRef(false);
   const submitLock = useRef(false);
   const pending = useRef(false);
   const generation = useRef(0);
+  const vnPollTimer = useRef(null);
+  const vnPollCount = useRef(0);
 
-  useEffect(() => () => { generation.current++; }, []);
+  useEffect(() => () => {
+    generation.current++;
+    if (vnPollTimer.current) clearTimeout(vnPollTimer.current);
+  }, []);
 
   const checkReadiness = useCallback(async () => {
     if (readinessLock.current || pending.current || !person?.personId) return;
@@ -82,6 +91,30 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
     }
   }, [person?.personId, kpi, saved, checkReadiness]);
 
+  useEffect(() => {
+    if (!pollingVn) {
+      if (vnPollTimer.current) clearTimeout(vnPollTimer.current);
+      return;
+    }
+    if (readiness?.statusDetail?.isImported || readiness?.statusDetail?.intent) {
+      setPollingVn(false);
+      vnPollCount.current = 0;
+      return;
+    }
+    if (vnPollCount.current >= 12) {
+      setPollingVn(false);
+      vnPollCount.current = 0;
+      return;
+    }
+    vnPollTimer.current = setTimeout(async () => {
+      vnPollCount.current += 1;
+      await checkReadiness();
+    }, 5000);
+    return () => {
+      if (vnPollTimer.current) clearTimeout(vnPollTimer.current);
+    };
+  }, [pollingVn, readiness, checkReadiness]);
+
   async function quickApproveAndPrepare() {
     const detail = readiness?.statusDetail;
     if (preparingHosxp || busy) return;
@@ -106,7 +139,9 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
         if (!res.ok || !data?.ok) {
           throw new Error(data?.error || 'อนุมัติส่ง LAN ไม่สำเร็จ');
         }
-        setMessage('อนุมัติผล HBV/HCV ส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว กรุณารอตัวเชื่อม LAN สร้าง VN สักครู่แล้วกดตรวจความพร้อมอีกครั้ง');
+        setMessage('อนุมัติผล HBV/HCV ส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว ระบบกำลังเช็กเลข VN ให้อัตโนมัติทุก 5 วินาที…');
+        vnPollCount.current = 0;
+        setPollingVn(true);
         await checkReadiness();
         return;
       }
@@ -123,7 +158,9 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
         });
         if (prepErr) throw new Error(prepErr.message || 'เตรียมรายการส่ง HOSxP ไม่สำเร็จ');
       }
-      setMessage('อนุมัติและส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว กรุณารอตัวเชื่อม LAN สร้าง VN สักครู่แล้วกดตรวจความพร้อมอีกครั้ง');
+      setMessage('อนุมัติและส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว ระบบกำลังเช็กเลข VN ให้อัตโนมัติทุก 5 วินาที…');
+      vnPollCount.current = 0;
+      setPollingVn(true);
       await checkReadiness();
     } catch (err) {
       setMessage(err.message || 'ดำเนินการอนุมัติ/เตรียมรายการไม่สำเร็จ');
@@ -170,27 +207,51 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
     }
   }
 
+  async function applyVerifiedCard(card, viaText) {
+    if (!validateCID(card?.cid).valid || card.cid !== String(person.cid || '').trim()) {
+      setMatched(false);
+      setReviewed(false);
+      setCardVerifiedVia('');
+      setMessage('เลขบัตรไม่ตรงกับรายการที่เลือก กรุณาตรวจผู้รับบริการและเลือกบุคคลใหม่');
+      return false;
+    }
+    setMatched(true);
+    setCardVerifiedVia(viaText);
+    setMessage(`เลขบัตรตรงกับผู้รับบริการที่เลือก (${viaText}) กรุณาตรวจวันที่และรายการด้านล่าง`);
+    await checkReadiness();
+    return true;
+  }
+
+  async function handleAutoCard(card, meta) {
+    if (pending.current || busy || submitLock.current || requested || intent) return;
+    await applyVerifiedCard(card, `จุดอ่านกลาง: ${meta?.stationLabel || cardSource.stationLabel || 'Auto-listen'}`);
+  }
+
   async function verifyCard() {
     if (pending.current || readinessLock.current || busy || submitLock.current || requested) return;
     pending.current = true;
     const request = ++generation.current;
+    const usingRemote = cardSource?.mode === 'remote' && Boolean(cardSource?.stationId);
     setReading(true);
     setMatched(false);
     setReviewed(false);
-    setMessage('กำลังอ่านบัตร…');
+    setCardVerifiedVia('');
+    setMessage(usingRemote ? `กำลังส่งคำขอไปยังจุดอ่าน "${cardSource.stationLabel || cardSource.stationId}"…` : 'กำลังอ่านบัตร…');
     try {
-      const card = await readCard();
+      const card = await readCardWithSource(cardSource);
       if (request !== generation.current) return;
-      if (!validateCID(card.cid).valid || card.cid !== String(person.cid || '').trim()) {
-        setMessage('เลขบัตรไม่ตรงกับรายการที่เลือก กรุณาตรวจผู้รับบริการและเลือกบุคคลใหม่');
-        return;
-      }
-      setMatched(true);
-      setMessage('เลขบัตรตรงกับผู้รับบริการที่เลือก กรุณาตรวจวันที่และรายการด้านล่าง');
-      await checkReadiness();
-    } catch {
+      const viaText = usingRemote
+        ? `จุดอ่านกลาง: ${cardSource.stationLabel || cardSource.stationId}`
+        : 'E-Form Agent เครื่องนี้';
+      await applyVerifiedCard(card, viaText);
+    } catch (err) {
       if (request === generation.current) {
-        setMessage('อ่านบัตรไม่สำเร็จ กรุณาตรวจ E-Form Agent และเครื่องอ่าน แล้วลองใหม่');
+        setMessage(
+          err?.message ||
+            (usingRemote
+              ? 'อ่านบัตรจากจุดกลางไม่สำเร็จ กรุณาตรวจบัตรและโปรแกรมตัวเชื่อมบน PC แล้วลองใหม่'
+              : 'อ่านบัตรไม่สำเร็จ กรุณาตรวจ E-Form Agent และเครื่องอ่าน แล้วลองใหม่')
+        );
       }
     } finally {
       pending.current = false;
@@ -355,14 +416,36 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
           </div>
         )}
 
+        <CardReaderSourceBar
+          value={cardSource}
+          onChange={setCardSource}
+          onAutoCard={handleAutoCard}
+          disabled={reading || checking || busy || Boolean(intent)}
+          compact
+        />
+
         <button
           type="button"
           className="btn btn-outline-primary w-100"
           onClick={verifyCard}
           disabled={reading || checking || busy || Boolean(intent)}
         >
-          {reading ? 'กำลังอ่านบัตร…' : matched ? '✓ อ่านบัตรและยืนยันตัวตนผู้รับบริการแล้ว' : '1. อ่านบัตรเพื่อตรวจผู้รับบริการ'}
+          {reading
+            ? cardSource?.mode === 'remote'
+              ? 'กำลังอ่านบัตรจากจุดกลาง…'
+              : 'กำลังอ่านบัตร…'
+            : matched
+            ? `✓ อ่านบัตรและยืนยันตัวตนแล้ว${cardVerifiedVia ? ` (${cardVerifiedVia})` : ''}`
+            : cardSource?.mode === 'remote' && cardSource?.stationId
+            ? `1. อ่านบัตรจากจุดกลาง (${cardSource.stationLabel || cardSource.stationId})`
+            : '1. อ่านบัตรเพื่อตรวจผู้รับบริการ'}
         </button>
+        {pollingVn && (
+          <div className="small text-info-emphasis mt-2" role="status">
+            <span className="spinner-border spinner-border-sm me-1" />
+            กำลังรอตัวเชื่อม LAN สร้างเลข VN ใน HOSxP และตรวจซ้ำอัตโนมัติ…
+          </div>
+        )}
         {message && <p role="status" aria-live="polite" className="small mt-2 text-primary fw-semibold">{message}</p>}
 
         {matched && (

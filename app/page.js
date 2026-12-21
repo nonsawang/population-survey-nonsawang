@@ -10,7 +10,8 @@ import TopBar from '@/components/TopBar';
 import { writeLog } from '@/lib/logger';
 import { populationStatus, statusUpdate, isSurveyExemptComplete, RESIDENCY_TYPES, DISCHARGE_TYPES } from '@/lib/population-status';
 
-import { readCard } from '@/lib/eform-card.mjs';
+import { getSavedCardSource, readCardWithSource } from '@/lib/eform-card.mjs';
+import CardReaderSourceBar from '@/components/CardReaderSourceBar';
 import PersonCard from '@/components/survey/PersonCard';
 import PersonSearch from '@/components/survey/PersonSearch';
 import ModalShell from '@/components/survey/ModalShell';
@@ -76,6 +77,7 @@ export default function SurveyPage() {
   const cardLock = useRef(false);
   const [readingCard, setReadingCard] = useState(false);
   const [cardNotice, setCardNotice] = useState('');
+  const [cardSource, setCardSource] = useState(() => getSavedCardSource() || { mode: 'local', stationId: '', stationLabel: '', autoListen: false });
   const [showAddModal, setShowAddModal] = useState(false);
   const [addForm, setAddForm] = useState({ cid:'', title:'นาย', fname:'', lname:'', birth_day:'', birth_month:'', birth_year:'', relation:'ผู้อาศัย', type:'3', chronic:'ปกติ (ไม่มีโรค)', chronicOther:'', vhv:'' });
   const [nameMatches, setNameMatches] = useState([]);
@@ -681,38 +683,50 @@ const submitVhvChange = async () => {
       swal({icon:'success',title:'สำเร็จ!',text:msg,showConfirmButton:false,timer:1500}).then(() => searchDataSilent());
     } else swal({icon:'error',title:'ไม่สำเร็จ',text:surveyErrorMessage(error)});
   };
+  const processReadCardData = async (card) => {
+    if (!validateCID(card?.cid).valid) { setCardNotice('เลขบัตรที่อ่านได้ไม่ผ่านการตรวจสอบ กรุณาลองใหม่'); return; }
+    const { data, error } = await supabase.from('population').select('person_id,house,moo').eq('cid', card.cid).limit(2);
+    if (error) { setCardNotice(surveyErrorMessage(error)); return; }
+    if (data?.length > 1) { setCardNotice('พบเลขบัตรซ้ำหลายรายการ กรุณาให้เจ้าหน้าที่ตรวจสอบก่อนบันทึก'); return; }
+    if (data?.length === 1) {
+      const found = data[0];
+      if (!found.house || !found.moo || (allowedMoos && !allowedMoos.includes(String(found.moo)))) {
+        setCardNotice('พบข้อมูลเดิม แต่ไม่สามารถเปิดบ้านนี้ได้ กรุณาติดต่อเจ้าหน้าที่'); return;
+      }
+      setShowAddModal(false); setMoo(String(found.moo)); setHouse(String(found.house));
+      await searchData(String(found.moo), String(found.house));
+      setCardNotice('พบรายชื่อเดิมแล้ว เปิดบ้านของบุคคลนี้ให้ตรวจสอบเรียบร้อย');
+      return;
+    }
+    if (!moo || !house.trim()) {
+      const notice='ไม่พบรายชื่อในข้อมูลที่บัญชีนี้เข้าถึง กรุณาเลือกหมู่และบ้านที่จะเพิ่ม แล้วกดอ่านบัตรอีกครั้ง หากบุคคลอาจอยู่ต่างพื้นที่ ให้เจ้าหน้าที่ตรวจทะเบียนก่อนเพิ่ม';
+      setCardNotice(notice);
+      await swal({icon:'info',title:'อ่านบัตรสำเร็จ แต่ไม่พบรายชื่อ',text:notice,confirmButtonText:'เลือกหมู่และบ้าน'});
+      document.getElementById('survey-house-search')?.scrollIntoView({behavior:'smooth',block:'start'});
+      return;
+    }
+    await swal({icon:'info',title:'อ่านบัตรสำเร็จ แต่ไม่พบรายชื่อ',text:'ไม่พบในข้อมูลที่บัญชีนี้เข้าถึง จะเปิดแบบฟอร์มพร้อมข้อมูลบัตร กรุณาตรวจสอบก่อนบันทึก',confirmButtonText:'ตรวจข้อมูลเพื่อเพิ่มบุคคล'});
+    setAddForm({ ...card, existingPersonId: null, relation:'ผู้อาศัย', type:'3', chronic:'ปกติ (ไม่มีโรค)', chronicOther:'', vhv:'' });
+    setShowAddModal(true);
+    setCardNotice('เติมข้อมูลจากบัตรแล้ว กรุณาตรวจสอบบ้าน หมู่ และเลือก อสม. ก่อนบันทึก ที่อยู่บนบัตรอาจต่างจากที่อยู่จริง');
+  };
+  const handleAutoCard = async (card) => {
+    if (cardLock.current) return;
+    cardLock.current = true; setReadingCard(true); setCardNotice('รับข้อมูลบัตรจากจุดอ่านกลางแล้ว กำลังค้นหา…');
+    try { await processReadCardData(card); }
+    catch { setCardNotice('ค้นหาข้อมูลไม่สำเร็จ กรุณาลองใหม่ ยังไม่ได้บันทึกข้อมูล'); }
+    finally { cardLock.current = false; setReadingCard(false); }
+  };
   const handleReadCard = async () => {
     if (cardLock.current) return;
-    cardLock.current = true; setReadingCard(true); setCardNotice('กำลังอ่านบัตร…');
+    const usingRemote = cardSource?.mode === 'remote' && Boolean(cardSource?.stationId);
+    cardLock.current = true; setReadingCard(true);
+    setCardNotice(usingRemote ? `กำลังส่งคำขอไปยังจุดอ่าน "${cardSource.stationLabel || cardSource.stationId}"…` : 'กำลังอ่านบัตร…');
     try {
       let card;
-      try { card = await readCard(); }
+      try { card = await readCardWithSource(cardSource); }
       catch (error) { setCardNotice(error instanceof SyntaxError ? 'ข้อมูลจากเครื่องอ่านไม่สมบูรณ์ กรุณาลองใหม่' : error.message); return; }
-      if (!validateCID(card.cid).valid) { setCardNotice('เลขบัตรที่อ่านได้ไม่ผ่านการตรวจสอบ กรุณาลองใหม่'); return; }
-      const { data, error } = await supabase.from('population').select('person_id,house,moo').eq('cid', card.cid).limit(2);
-      if (error) { setCardNotice(surveyErrorMessage(error)); return; }
-      if (data?.length > 1) { setCardNotice('พบเลขบัตรซ้ำหลายรายการ กรุณาให้เจ้าหน้าที่ตรวจสอบก่อนบันทึก'); return; }
-      if (data?.length === 1) {
-        const found = data[0];
-        if (!found.house || !found.moo || (allowedMoos && !allowedMoos.includes(String(found.moo)))) {
-          setCardNotice('พบข้อมูลเดิม แต่ไม่สามารถเปิดบ้านนี้ได้ กรุณาติดต่อเจ้าหน้าที่'); return;
-        }
-        setShowAddModal(false); setMoo(String(found.moo)); setHouse(String(found.house));
-        await searchData(String(found.moo), String(found.house));
-        setCardNotice('พบรายชื่อเดิมแล้ว เปิดบ้านของบุคคลนี้ให้ตรวจสอบเรียบร้อย');
-        return;
-      }
-      if (!moo || !house.trim()) {
-        const notice='ไม่พบรายชื่อในข้อมูลที่บัญชีนี้เข้าถึง กรุณาเลือกหมู่และบ้านที่จะเพิ่ม แล้วกดอ่านบัตรอีกครั้ง หากบุคคลอาจอยู่ต่างพื้นที่ ให้เจ้าหน้าที่ตรวจทะเบียนก่อนเพิ่ม';
-        setCardNotice(notice);
-        await swal({icon:'info',title:'อ่านบัตรสำเร็จ แต่ไม่พบรายชื่อ',text:notice,confirmButtonText:'เลือกหมู่และบ้าน'});
-        document.getElementById('survey-house-search')?.scrollIntoView({behavior:'smooth',block:'start'});
-        return;
-      }
-      await swal({icon:'info',title:'อ่านบัตรสำเร็จ แต่ไม่พบรายชื่อ',text:'ไม่พบในข้อมูลที่บัญชีนี้เข้าถึง จะเปิดแบบฟอร์มพร้อมข้อมูลบัตร กรุณาตรวจสอบก่อนบันทึก',confirmButtonText:'ตรวจข้อมูลเพื่อเพิ่มบุคคล'});
-      setAddForm({ ...card, existingPersonId: null, relation:'ผู้อาศัย', type:'3', chronic:'ปกติ (ไม่มีโรค)', chronicOther:'', vhv:'' });
-      setShowAddModal(true);
-      setCardNotice('เติมข้อมูลจากบัตรแล้ว กรุณาตรวจสอบบ้าน หมู่ และเลือก อสม. ก่อนบันทึก ที่อยู่บนบัตรอาจต่างจากที่อยู่จริง');
+      await processReadCardData(card);
     } catch { setCardNotice('ค้นหาข้อมูลไม่สำเร็จ กรุณาลองใหม่ ยังไม่ได้บันทึกข้อมูล'); }
     finally { cardLock.current = false; setReadingCard(false); }
   };
@@ -1026,11 +1040,25 @@ const submitVhvChange = async () => {
             </header>
 
             <div className="card p-3 mb-3">
+              <CardReaderSourceBar
+                value={cardSource}
+                onChange={setCardSource}
+                onAutoCard={handleAutoCard}
+                disabled={readingCard}
+                compact
+              />
               <button type="button" className="btn btn-outline-primary" disabled={readingCard} onClick={handleReadCard}>
-                <i className="fa-solid fa-id-card me-2" />{readingCard ? 'กำลังอ่านและค้นหา…' : 'อ่านบัตรประชาชน'}
+                <i className="fa-solid fa-id-card me-2" />
+                {readingCard
+                  ? 'กำลังอ่านและค้นหา…'
+                  : cardSource?.mode === 'remote' && cardSource?.stationId
+                  ? `อ่านบัตรจากจุดกลาง (${cardSource.stationLabel || cardSource.stationId})`
+                  : 'อ่านบัตรประชาชน'}
               </button>
               <small className="text-muted mt-2">
-                เสียบบัตร เปิด E-Form Agent แล้วกดปุ่ม “อ่านบัตรประชาชน” — ระบบยังไม่อ่านอัตโนมัติเมื่อเสียบบัตร
+                {cardSource?.mode === 'remote'
+                  ? 'เสียบบัตรที่ PC จุดอ่านกลาง แล้วกดปุ่มด้านบนหรือเปิด Auto-listen เพื่อรับข้อมูลผ่าน HTTPS (รองรับมือถือ/แท็บเล็ต/iPad)'
+                  : 'เสียบบัตร เปิด E-Form Agent แล้วกดปุ่ม “อ่านบัตรประชาชน” — หรือเลือกจุดอ่านบัตรกลางด้านบนเพื่อใช้บนมือถือ'}
               </small>
               {cardNotice && <p className="alert alert-info mb-0 mt-2" role="status" aria-live="polite">{cardNotice}</p>}
             </div>

@@ -3,7 +3,8 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
-import { readCard } from '@/lib/eform-card.mjs';
+import { getSavedCardSource, readCardWithSource } from '@/lib/eform-card.mjs';
+import CardReaderSourceBar from '@/components/CardReaderSourceBar';
 import { calculateAge, validateCID, VALID_MOOS } from '@/lib/utils';
 import { createScreeningSaver, screeningToday } from '@/lib/screening-save';
 import { ScreeningHistory, ScreeningOverview } from '@/components/ScreeningWorkflow';
@@ -45,6 +46,7 @@ export default function ScreeningPage() {
   const [annualRefresh, setAnnualRefresh] = useState(0);
   const [readingCard,setReadingCard]=useState(false);
   const [cardMessage,setCardMessage]=useState('');
+  const [cardSource,setCardSource]=useState(()=>getSavedCardSource()||{mode:'local',stationId:'',stationLabel:'',autoListen:false});
   const cardRequest=useRef(0), cardBusy=useRef(false);
   useEffect(()=>()=>{cardRequest.current++;},[]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -246,30 +248,42 @@ export default function ScreeningPage() {
           (selected.screenDate && selected.screenDate !== '-' ? selected.screenDate : screeningToday()));
   const canLeave=()=>!dirty||window.confirm('มีผลที่ยังไม่ได้บันทึก ต้องการออกจากรายการนี้หรือไม่?');
   useEffect(()=>{if(selected)formRef.current?.scrollIntoView({behavior:'smooth',block:'start'});},[selected?.personId]);
+  const applyReadCardResult = (card, sourceLabel = '') => {
+    if (!validateCID(card?.cid).valid) {
+      setCardMessage('เลขบัตรไม่ผ่านการตรวจสอบ กรุณาลองอ่านใหม่');
+      return;
+    }
+    setSelected(null);setSaveMessage('');setSaveOk(false);
+    if (user?.role === 'vhv' || currentKPI === 'ANNUAL2570') {
+      setAnnualQuery(card.cid);
+      setAnnualCriteria({
+        q: card.cid,
+        moo: annualMoo,
+        filter: annualFilter,
+        ageGroup: annualAgeGroup,
+      });
+      setAnnualPage(1);
+      setAnnualSearched(true);
+      setAnnualRefresh(n=>n+1);
+    } else {
+      setSearchMode('cid');setSearchTerm(card.cid);setAppliedTerm(card.cid);setPage(1);setRetry(n=>n+1);
+    }
+    setCardMessage(`อ่านบัตรแล้ว${sourceLabel ? ` (${sourceLabel})` : ''} — ค้นหารายชื่อในฐานข้อมูล กรุณาตรวจรายชื่อก่อนบันทึกผล`);
+  };
+  const handleAutoCard = (card, meta) => {
+    if (cardBusy.current || saving || !currentKPI || !canLeave()) return;
+    applyReadCardResult(card, `จุดอ่านกลาง: ${meta?.stationLabel || cardSource.stationLabel || 'Auto-listen'}`);
+  };
   const handleReadCard=async()=>{
     if(cardBusy.current||saving||!currentKPI||!canLeave())return;
     const token=++cardRequest.current;
-    cardBusy.current=true;setReadingCard(true);setCardMessage('กำลังอ่านบัตรประชาชน…');
+    const usingRemote = cardSource?.mode === 'remote' && Boolean(cardSource?.stationId);
+    cardBusy.current=true;setReadingCard(true);
+    setCardMessage(usingRemote ? `กำลังอ่านบัตรจากจุดกลาง "${cardSource.stationLabel || cardSource.stationId}"…` : 'กำลังอ่านบัตรประชาชน…');
     try{
-      const card=await readCard();
+      const card=await readCardWithSource(cardSource);
       if(token!==cardRequest.current)return;
-      if(!validateCID(card.cid).valid){setCardMessage('เลขบัตรไม่ผ่านการตรวจสอบ กรุณาลองอ่านใหม่');return;}
-      setSelected(null);setSaveMessage('');setSaveOk(false);
-      if (user?.role === 'vhv' || currentKPI === 'ANNUAL2570') {
-        setAnnualQuery(card.cid);
-        setAnnualCriteria({
-          q: card.cid,
-          moo: annualMoo,
-          filter: annualFilter,
-          ageGroup: annualAgeGroup,
-        });
-        setAnnualPage(1);
-        setAnnualSearched(true);
-        setAnnualRefresh(n=>n+1);
-      } else {
-        setSearchMode('cid');setSearchTerm(card.cid);setAppliedTerm(card.cid);setPage(1);setRetry(n=>n+1);
-      }
-      setCardMessage('อ่านบัตรแล้ว — ค้นหารายชื่อในฐานข้อมูล กรุณาตรวจรายชื่อก่อนบันทึกผล');
+      applyReadCardResult(card, usingRemote ? `จุดอ่านกลาง: ${cardSource.stationLabel || cardSource.stationId}` : 'E-Form Agent เครื่องนี้');
     }catch(error){if(token===cardRequest.current)setCardMessage(error instanceof SyntaxError?'ข้อมูลบัตรไม่สมบูรณ์ กรุณาลองใหม่':error.message);}
     finally{cardBusy.current=false;setReadingCard(false);}
   };
@@ -455,6 +469,13 @@ export default function ScreeningPage() {
               <div className="card-body p-3">
                 {!isVhv && (
                   <div className="mb-3">
+                    <CardReaderSourceBar
+                      value={cardSource}
+                      onChange={setCardSource}
+                      onAutoCard={handleAutoCard}
+                      disabled={readingCard || saving}
+                      compact
+                    />
                     <button
                       type="button"
                       className="btn btn-outline-primary w-100"
@@ -462,7 +483,11 @@ export default function ScreeningPage() {
                       disabled={readingCard || saving}
                     >
                       <i className="fa-solid fa-id-card me-2" aria-hidden="true" />
-                      {readingCard ? 'กำลังอ่านบัตร…' : 'อ่านบัตรประชาชนเพื่อค้นหา (คัดกรองปี 2570)'}
+                      {readingCard
+                        ? 'กำลังอ่านบัตร…'
+                        : cardSource?.mode === 'remote' && cardSource?.stationId
+                        ? `อ่านบัตรจากจุดกลาง (${cardSource.stationLabel || cardSource.stationId}) — คัดกรองปี 2570`
+                        : 'อ่านบัตรประชาชนเพื่อค้นหา (คัดกรองปี 2570)'}
                     </button>
                     {cardMessage && <p className="small mt-2 mb-0 text-primary">{cardMessage}</p>}
                   </div>
@@ -744,8 +769,26 @@ export default function ScreeningPage() {
               {!selected ? (
                 <>
                   <div className="mb-3">
-                    <button type="button" className="btn btn-outline-primary w-100" onClick={handleReadCard} disabled={readingCard||saving}><i className="fa-solid fa-id-card me-2" aria-hidden="true" />{readingCard?'กำลังอ่านบัตร…':'อ่านบัตรประชาชนเพื่อค้นหา'}</button>
-                    <p className="small text-muted mt-2 mb-0">ใช้ E-Form Agent บนเครื่องที่เสียบเครื่องอ่านบัตร • ค้นตามสิทธิ์และเกณฑ์ของประเภทคัดกรองที่เลือก</p>
+                    <CardReaderSourceBar
+                      value={cardSource}
+                      onChange={setCardSource}
+                      onAutoCard={handleAutoCard}
+                      disabled={readingCard || saving}
+                      compact
+                    />
+                    <button type="button" className="btn btn-outline-primary w-100" onClick={handleReadCard} disabled={readingCard||saving}>
+                      <i className="fa-solid fa-id-card me-2" aria-hidden="true" />
+                      {readingCard
+                        ? 'กำลังอ่านบัตร…'
+                        : cardSource?.mode === 'remote' && cardSource?.stationId
+                        ? `อ่านบัตรจากจุดกลาง (${cardSource.stationLabel || cardSource.stationId})`
+                        : 'อ่านบัตรประชาชนเพื่อค้นหา'}
+                    </button>
+                    <p className="small text-muted mt-2 mb-0">
+                      {cardSource?.mode === 'remote'
+                        ? 'เชื่อมต่อผ่านจุดอ่านบัตรกลางบนระบบเว็บ (HTTPS) • รองรับมือถือ / แท็บเล็ต / iPad'
+                        : 'ใช้ E-Form Agent บนเครื่องที่เสียบเครื่องอ่านบัตร • ค้นตามสิทธิ์และเกณฑ์ของประเภทคัดกรองที่เลือก'}
+                    </p>
                     <p className="small mt-2 mb-0" role="status" aria-live="polite">{cardMessage}</p>
                   </div>
                   {['staff','admin'].includes(user.role) && <button type="button" className="btn btn-outline-success mb-3" disabled={readingCard||saving} onClick={()=>setRegisterOpen(true)}><i className="fa-solid fa-user-plus me-2"/>เพิ่มบุคคลใหม่</button>}
