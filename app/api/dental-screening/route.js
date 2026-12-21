@@ -253,6 +253,84 @@ export async function GET(request) {
     });
   }
 
+  if (action === 'queue') {
+    const statusFilter = String(searchParams.get('status') || 'all').trim();
+    const moo = normalizeDigits(searchParams.get('moo') || '');
+    const ageGroup = String(searchParams.get('ageGroup') || 'all').trim();
+    const dateFrom = String(searchParams.get('dateFrom') || '').trim();
+    const dateTo = String(searchParams.get('dateTo') || '').trim();
+    const q = normalizeDigits(searchParams.get('q') || '').toLowerCase();
+
+    const dRes = await fetchJson(
+      `${baseUrl}/rest/v1/dental_screenings?select=*&order=screen_date.desc,updated_at.desc&limit=1000`,
+      { headers }
+    );
+    if (!dRes.ok) {
+      if (isMissingTable(dRes.status, dRes.body)) {
+        return authResponse({
+          ok: true,
+          tableReady: false,
+          counts: { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, tempPersonBlocked: 0 },
+          items: [],
+        });
+      }
+      return authResponse({ error: 'โหลดคิวตรวจฟันไม่สำเร็จ' }, 502);
+    }
+
+    const rawRows = Array.isArray(dRes.body) ? dRes.body : [];
+    const personIds = [...new Set(rawRows.map((r) => r.person_id).filter(Boolean))];
+    const popMap = new Map();
+    for (let i = 0; i < personIds.length; i += 200) {
+      const chunk = personIds.slice(i, i + 200);
+      const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+      const pRes = await fetchJson(
+        `${baseUrl}/rest/v1/population?select=person_id,cid,title,fname,lname,birth_date,house,moo&person_id=in.(${encodeURIComponent(inList)})`,
+        { headers }
+      );
+      if (pRes.ok && Array.isArray(pRes.body)) {
+        for (const p of pRes.body) popMap.set(p.person_id, p);
+      }
+    }
+
+    const counts = { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, tempPersonBlocked: 0 };
+    const enriched = rawRows.map((r) => {
+      const p = popMap.get(r.person_id);
+      const age = p ? calculateAge(p.birth_date) : null;
+      const isTempPerson = String(r.person_id || '').startsWith('P-');
+      const st = r.hosxp_sync_status || 'draft';
+      counts.total += 1;
+      if (counts[st] !== undefined) counts[st] += 1;
+      if (isTempPerson) counts.tempPersonBlocked += 1;
+
+      const name = p ? `${p.title || ''}${p.fname || ''} ${p.lname || ''}`.trim() : r.person_id;
+      return {
+        ...r,
+        name,
+        cid: p?.cid || '',
+        age,
+        moo: p?.moo || '',
+        house: p?.house || '',
+        isTempPerson,
+        hasPersonScreenAge: age === 3 || age === 12,
+      };
+    });
+
+    const items = enriched.filter((item) => {
+      if (statusFilter !== 'all' && item.hosxp_sync_status !== statusFilter) return false;
+      if (moo && String(item.moo) !== moo) return false;
+      if (!matchesAgeGroup(item.age, ageGroup)) return false;
+      if (dateFrom && item.screen_date < dateFrom) return false;
+      if (dateTo && item.screen_date > dateTo) return false;
+      if (q) {
+        const hay = `${item.person_id} ${item.name} ${item.house} ${item.cid}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return authResponse({ ok: true, tableReady: true, counts, items });
+  }
+
   return authResponse({ error: 'ไม่รองรับคำสั่งนี้' }, 400);
 }
 
@@ -283,6 +361,100 @@ export async function POST(request) {
   const baseUrl = cfg.url;
   const headers = headersFor(cfg.key);
   const action = String(body?.action || 'save').trim();
+
+  if (action === 'batch_approve') {
+    const ids = Array.isArray(body?.ids)
+      ? body.ids.filter((id) => /^[0-9a-f-]{36}$/i.test(String(id || ''))).slice(0, 100)
+      : [];
+    if (ids.length === 0) {
+      return authResponse({ error: 'กรุณาเลือกรายการที่ต้องการอนุมัติอย่างน้อย 1 รายการ' }, 400);
+    }
+    const inList = ids.join(',');
+    const selRes = await fetchJson(
+      `${baseUrl}/rest/v1/dental_screenings?select=id,person_id,screen_date,hosxp_sync_status&id=in.(${encodeURIComponent(inList)})`,
+      { headers }
+    );
+    if (!selRes.ok) {
+      if (isMissingTable(selRes.status, selRes.body)) {
+        return authResponse({ error: 'ยังไม่ได้ติดตั้งตาราง dental_screenings ใน Supabase' }, 503);
+      }
+      return authResponse({ error: 'ตรวจสอบรายการที่เลือกไม่สำเร็จ' }, 502);
+    }
+    const rows = Array.isArray(selRes.body) ? selRes.body : [];
+    const eligibleIds = rows
+      .filter((r) => !String(r.person_id || '').startsWith('P-') && r.hosxp_sync_status !== 'synced')
+      .map((r) => r.id);
+    if (eligibleIds.length === 0) {
+      return authResponse(
+        { error: 'ไม่มีรายการที่อนุมัติได้ (อาจเป็นรหัสชั่วคราว P-... หรือส่งเข้า HOSxP แล้ว)' },
+        409
+      );
+    }
+    const nowIso = new Date().toISOString();
+    const patchRes = await fetchJson(
+      `${baseUrl}/rest/v1/dental_screenings?id=in.(${encodeURIComponent(eligibleIds.join(','))})`,
+      {
+        method: 'PATCH',
+        headers: headersFor(cfg.key, { Prefer: 'return=representation' }),
+        body: JSON.stringify({
+          hosxp_sync_status: 'approved',
+          approved_by: user.displayName || user.username,
+          approved_at: nowIso,
+          hosxp_error: null,
+          updated_at: nowIso,
+        }),
+      }
+    );
+    if (!patchRes.ok) {
+      return authResponse({ error: 'อนุมัติรายการแบบกลุ่มไม่สำเร็จ' }, 502);
+    }
+    const updated = Array.isArray(patchRes.body) ? patchRes.body : [];
+    await fetchJson(`${baseUrl}/rest/v1/activity_logs`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify([
+        {
+          user_id: user.userId || null,
+          username: user.username || 'staff',
+          action: 'DENTAL_BATCH_APPROVE_LAN',
+          target_id: 'batch',
+          details: `อนุมัติผลตรวจฟันส่ง LAN แบบกลุ่ม ${updated.length} รายการ`,
+        },
+      ]),
+    });
+    return authResponse({ ok: true, approvedCount: updated.length });
+  }
+
+  if (action === 'cancel_approve') {
+    const id = String(body?.id || '').trim();
+    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+      return authResponse({ error: 'รหัสรายการไม่ถูกต้อง' }, 400);
+    }
+    const patchRes = await fetchJson(
+      `${baseUrl}/rest/v1/dental_screenings?id=eq.${encodeURIComponent(id)}&hosxp_sync_status=in.(approved,failed)`,
+      {
+        method: 'PATCH',
+        headers: headersFor(cfg.key, { Prefer: 'return=representation' }),
+        body: JSON.stringify({
+          hosxp_sync_status: 'draft',
+          hosxp_error: null,
+          updated_at: new Date().toISOString(),
+        }),
+      }
+    );
+    if (!patchRes.ok) {
+      if (isMissingTable(patchRes.status, patchRes.body)) {
+        return authResponse({ error: 'ยังไม่ได้ติดตั้งตาราง dental_screenings ใน Supabase' }, 503);
+      }
+      return authResponse({ error: 'ยกเลิกคิวไม่สำเร็จ' }, 502);
+    }
+    const updated = Array.isArray(patchRes.body) ? patchRes.body[0] : null;
+    if (!updated) {
+      return authResponse({ error: 'ไม่สามารถยกเลิกคิวได้ (อาจส่งเข้า HOSxP สำเร็จแล้ว)' }, 409);
+    }
+    return authResponse({ ok: true, record: updated });
+  }
+
   const personId = String(body?.personId || '').trim();
   if (!personId || personId.length > 100) {
     return authResponse({ error: 'กรุณาระบุรหัสผู้รับบริการ' }, 400);
@@ -443,6 +615,84 @@ export async function POST(request) {
     });
 
     return authResponse({ ok: true, record: saved });
+  }
+
+  if (action === 'queue') {
+    const statusFilter = String(searchParams.get('status') || 'all').trim();
+    const moo = normalizeDigits(searchParams.get('moo') || '');
+    const ageGroup = String(searchParams.get('ageGroup') || 'all').trim();
+    const dateFrom = String(searchParams.get('dateFrom') || '').trim();
+    const dateTo = String(searchParams.get('dateTo') || '').trim();
+    const q = normalizeDigits(searchParams.get('q') || '').toLowerCase();
+
+    const dRes = await fetchJson(
+      `${baseUrl}/rest/v1/dental_screenings?select=*&order=screen_date.desc,updated_at.desc&limit=1000`,
+      { headers }
+    );
+    if (!dRes.ok) {
+      if (isMissingTable(dRes.status, dRes.body)) {
+        return authResponse({
+          ok: true,
+          tableReady: false,
+          counts: { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, tempPersonBlocked: 0 },
+          items: [],
+        });
+      }
+      return authResponse({ error: 'โหลดคิวตรวจฟันไม่สำเร็จ' }, 502);
+    }
+
+    const rawRows = Array.isArray(dRes.body) ? dRes.body : [];
+    const personIds = [...new Set(rawRows.map((r) => r.person_id).filter(Boolean))];
+    const popMap = new Map();
+    for (let i = 0; i < personIds.length; i += 200) {
+      const chunk = personIds.slice(i, i + 200);
+      const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+      const pRes = await fetchJson(
+        `${baseUrl}/rest/v1/population?select=person_id,cid,title,fname,lname,birth_date,house,moo&person_id=in.(${encodeURIComponent(inList)})`,
+        { headers }
+      );
+      if (pRes.ok && Array.isArray(pRes.body)) {
+        for (const p of pRes.body) popMap.set(p.person_id, p);
+      }
+    }
+
+    const counts = { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, tempPersonBlocked: 0 };
+    const enriched = rawRows.map((r) => {
+      const p = popMap.get(r.person_id);
+      const age = p ? calculateAge(p.birth_date) : null;
+      const isTempPerson = String(r.person_id || '').startsWith('P-');
+      const st = r.hosxp_sync_status || 'draft';
+      counts.total += 1;
+      if (counts[st] !== undefined) counts[st] += 1;
+      if (isTempPerson) counts.tempPersonBlocked += 1;
+
+      const name = p ? `${p.title || ''}${p.fname || ''} ${p.lname || ''}`.trim() : r.person_id;
+      return {
+        ...r,
+        name,
+        cid: p?.cid || '',
+        age,
+        moo: p?.moo || '',
+        house: p?.house || '',
+        isTempPerson,
+        hasPersonScreenAge: age === 3 || age === 12,
+      };
+    });
+
+    const items = enriched.filter((item) => {
+      if (statusFilter !== 'all' && item.hosxp_sync_status !== statusFilter) return false;
+      if (moo && String(item.moo) !== moo) return false;
+      if (!matchesAgeGroup(item.age, ageGroup)) return false;
+      if (dateFrom && item.screen_date < dateFrom) return false;
+      if (dateTo && item.screen_date > dateTo) return false;
+      if (q) {
+        const hay = `${item.person_id} ${item.name} ${item.house} ${item.cid}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return authResponse({ ok: true, tableReady: true, counts, items });
   }
 
   return authResponse({ error: 'ไม่รองรับคำสั่งนี้' }, 400);

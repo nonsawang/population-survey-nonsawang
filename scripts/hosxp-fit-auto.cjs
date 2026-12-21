@@ -87,6 +87,10 @@ async function run(config,optionsFile){
    try{await db.query('SELECT 1');Object.assign(report,await require('./nhso-hep-close.cjs').reconcile({source,db,config,closeLimit:Math.min(10,Math.max(1,Number(opt.hepCloseLimit)||10))}));}
    catch{report.hep_close_error=true;}
   }
+  if(opt.dentalEnabled!==false){
+   try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-dental-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.dentalLimit)||5))}));}
+   catch{report.dental_error=true;}
+  }
   return report;
  }finally{await db.end();}
 }
