@@ -460,7 +460,7 @@ export default function DentalScreeningPage() {
   return (
     <>
       <TopBar />
-      <main className="container py-3 pb-5" style={{ maxWidth: 960, paddingBottom: 110 }}>
+      <main className="container py-3" style={{ maxWidth: 960, paddingBottom: selected ? 140 : 48 }}>
         <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
           <div>
             <h1 className="h4 fw-bold mb-0" style={{ color: '#0f766e' }}>
@@ -1092,37 +1092,41 @@ export default function DentalScreeningPage() {
               </div>
             )}
 
-            {/* Sticky Bottom Action Bar */}
+            {/* Sticky Bottom Action Bar (1 row compact on mobile + safe-area clearance) */}
             <div
-              className="position-fixed bottom-0 start-0 end-0 bg-white border-top shadow-lg py-2 px-3"
-              style={{ zIndex: 1030 }}
+              className="position-fixed bottom-0 start-0 end-0 bg-white border-top shadow-lg pt-2 px-2"
+              style={{ zIndex: 1030, paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 8px)' }}
             >
-              <div className="container d-flex flex-wrap gap-2 justify-content-center" style={{ maxWidth: 960 }}>
+              <div
+                className="container d-flex flex-nowrap gap-2 align-items-center justify-content-center px-0"
+                style={{ maxWidth: 960 }}
+              >
                 <button
                   type="button"
-                  className="btn btn-primary fw-bold flex-fill"
-                  style={{ minHeight: 46, borderRadius: 12 }}
+                  className="btn btn-primary fw-bold flex-fill px-2"
+                  style={{ minHeight: 44, borderRadius: 12, fontSize: '.86rem', whiteSpace: 'nowrap' }}
                   disabled={saving}
                   onClick={() => saveDental(false)}
                 >
-                  {saving ? 'กำลังบันทึก…' : '💾 บันทึกผลตรวจฟัน'}
+                  {saving ? 'กำลังบันทึก…' : '💾 บันทึก'}
                 </button>
                 <button
                   type="button"
-                  className="btn btn-success fw-bold flex-fill"
-                  style={{ minHeight: 46, borderRadius: 12 }}
+                  className="btn btn-success fw-bold flex-fill px-2"
+                  style={{ minHeight: 44, borderRadius: 12, fontSize: '.86rem', whiteSpace: 'nowrap' }}
                   disabled={saving}
                   onClick={() => saveDental(true)}
                 >
-                  🚀 บันทึก & อนุมัติรอส่ง HOSxP
+                  🚀 บันทึก & ส่ง HOSxP
                 </button>
                 <button
                   type="button"
-                  className="btn btn-outline-dark fw-bold px-3"
-                  style={{ minHeight: 46, borderRadius: 12 }}
+                  className="btn btn-outline-dark fw-bold px-2 flex-shrink-0"
+                  style={{ minHeight: 44, borderRadius: 12, fontSize: '.86rem', whiteSpace: 'nowrap' }}
                   onClick={handlePrint}
+                  aria-label="พิมพ์ใบแจ้งผล"
                 >
-                  🖨️ พิมพ์ใบแจ้งผล
+                  🖨️ พิมพ์
                 </button>
               </div>
             </div>
