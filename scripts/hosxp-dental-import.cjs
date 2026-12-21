@@ -102,6 +102,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
   });
 
   try {
+    await db.query('SET NAMES utf8mb4');
     const preflight = await inspect(db, envCfg);
     if (!preflight.catalogVerified) {
       return { mode: 'blocked', reason: 'CATALOG_NOT_VERIFIED', issues: preflight.issues };

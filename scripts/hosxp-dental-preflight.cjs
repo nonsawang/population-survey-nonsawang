@@ -147,6 +147,7 @@ async function main() {
     connectTimeout: 8000,
   });
   try {
+    await db.query('SET NAMES utf8mb4');
     const result = await inspect(db, envCfg);
     console.log(JSON.stringify(result, null, 2));
     if (!result.catalogVerified) process.exitCode = 1;

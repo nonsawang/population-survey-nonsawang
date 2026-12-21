@@ -276,7 +276,11 @@ const VALID_CID = makeValidCid('145990000012');
   ]);
   assert.ok(csv.includes("'=SUM(A1)"), 'CSV must neutralize formula prefix');
 
-  // 7. Babel parse checks
+  // 7. Charset guard (prevent tis620 mojibake in HOSxP Thai text columns)
+  assert.ok(read('scripts/hosxp-dental-import.cjs').includes("SET NAMES utf8mb4"));
+  assert.ok(read('scripts/hosxp-dental-preflight.cjs').includes("SET NAMES utf8mb4"));
+
+  // 8. Babel parse checks
   for (const rel of [
     'lib/dental-screening.mjs',
     'app/api/dental-screening/route.js',
