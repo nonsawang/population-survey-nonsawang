@@ -58,7 +58,8 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   assert.equal(sAdult.needPextractTc, '46');
   assert.equal(sAdult.permanentPerma, 4); // 17/47, 16/46(R), 26/36(M), 27/37 lost -> 4 left
   assert.ok(sAdult.icd10Codes.includes('Z012'));
-  assert.ok(sAdult.icd10Codes.includes('K029'));
+  assert.ok(sAdult.icd10Codes.includes('K020'));
+  assert.ok(!sAdult.icd10Codes.includes('K029'));
   assert.ok(sAdult.icd10Codes.includes('K083'));
   assert.ok(sAdult.icd10Codes.includes('K053'));
   assert.deepEqual(sAdult.ppSpecialCodes, ['1B1262']);
@@ -76,6 +77,17 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   assert.equal(sHealthy.permanentPerma, 8);
   assert.equal(sHealthy.overallStatus, 'ปกติ');
   assert.deepEqual(sHealthy.ppSpecialCodes, ['1B1260']);
+  assert.ok(!sHealthy.icd10Codes.includes('K020'));
+
+  const sFluoride = dental.computeDentalSummary({
+    dentitionMode: 'permanent',
+    age: 62,
+    dentalCareTypeId: 4,
+    teethMap: {},
+    gumSextants: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 },
+    overrides: { needFluoride: 'Y' },
+  });
+  assert.ok(sFluoride.icd10Codes.includes('K020'));
 
   // Mixed dentition child
   const sMixed = dental.computeDentalSummary({

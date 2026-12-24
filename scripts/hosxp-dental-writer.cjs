@@ -450,12 +450,17 @@ async function writeDentalAttempt(
     // Add missing dental ICD-10 diagnoses as secondary diagtype='4' (matching HN 0006140 K020 diagtype='4')
     const [existingDx] = await db.execute('SELECT icd10 FROM ovstdiag WHERE vn=?', [vn]);
     const dxSet = new Set((existingDx || []).map((r) => String(r.icd10 || '').trim()).filter(Boolean));
-    const desiredDx = [...(record?.icd10_codes || [])].map((c) => String(c || '').trim()).filter(Boolean);
+    const desiredDx = [...(record?.icd10_codes || [])]
+      .map((c) => {
+        const clean = String(c || '').trim();
+        return clean === 'K029' ? 'K020' : clean;
+      })
+      .filter(Boolean);
     const hasFluoride = (record?.dtmain_codes || []).some(
       (tm) => cfg.dttmBehavior?.[String(tm || '').trim()]?.icdMode === 'fluoride'
     );
     const hasK02 = [...dxSet, ...desiredDx].some((c) => c.startsWith('K02'));
-    if (hasFluoride && !hasK02) {
+    if ((hasFluoride || record?.summary?.needFluoride === 'Y') && !hasK02) {
       desiredDx.push('K020');
     }
     for (const code of desiredDx) {

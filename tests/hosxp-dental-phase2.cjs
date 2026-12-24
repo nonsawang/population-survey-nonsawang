@@ -259,6 +259,12 @@ const VALID_CID = makeValidCid('145990000012');
     assert.ok(tablesWritten.has(t), `expected write to ${t}`);
   }
 
+  const sampleDx = inserted.filter((x) => x.table === 'ovstdiag').map((x) => x.row);
+  assert.ok(sampleDx.some((d) => d.icd10 === 'K020' && d.diagtype === '4'));
+  assert.ok(!sampleDx.some((d) => d.icd10 === 'K029'));
+  const sampleVnStat = inserted.find((x) => x.table === 'vn_stat').row;
+  assert.equal(sampleVnStat.dx0, 'K020');
+
   // Exact HN 0006140 (VN 691224135751) reference test:
   // Non-dental same-day visit (spclty '15') must NOT be attached; fluoride 000179 adds K020 diagtype='4';
   // dtmain + opitemrece + OPD fee 3000976 -> vn_stat inc11=250, inc14=100, income=350, uc_money=350.
