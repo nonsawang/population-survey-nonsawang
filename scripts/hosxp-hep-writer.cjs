@@ -108,24 +108,65 @@ async function serial(db, name) {
   return n;
 }
 
-async function findExistingVirusesByHn(db, hn, { checkLedger = true, cfg = defaultCfg } = {}) {
+function thaiFiscalYearRange(rawDate) {
+  const s = String(rawDate || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const year = Number(s.slice(0, 4));
+  const month = Number(s.slice(5, 7));
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return null;
+  if (month >= 10) {
+    return { fiscalYear: year + 544, start: `${year}-10-01`, end: `${year + 1}-09-30` };
+  }
+  return { fiscalYear: year + 543, start: `${year - 1}-10-01`, end: `${year}-09-30` };
+}
+
+async function isHosxpVhv(db, hosxpPersonId) {
+  const pid = Number(hosxpPersonId);
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    const [rows] = await db.execute(
+      'SELECT 1 FROM village_organization_member m JOIN village_organization o ON o.village_organization_id=m.village_organization_id WHERE m.person_id=? AND o.village_organization_type_id IN (1,13) LIMIT 1',
+      [pid]
+    );
+    return Array.isArray(rows) && rows.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function findExistingVirusesByHn(
+  db,
+  hn,
+  { checkLedger = true, allowAnnualRepeat = false, screenDate = '', cfg = defaultCfg } = {}
+) {
   const m = cfg.mapping;
   const existingViruses = new Set();
+  const fy = allowAnnualRepeat ? thaiFiscalYearRange(screenDate) : null;
 
-  const [labRows] = await db.execute(
-    'SELECT DISTINCT lo.lab_items_code FROM lab_head h JOIN lab_order lo ON lo.lab_order_number=h.lab_order_number WHERE h.hn=? AND lo.lab_items_code IN (?,?)',
-    [hn, m.hbv.lab, m.hcv.lab]
-  );
+  const [labRows] = fy
+    ? await db.execute(
+        'SELECT DISTINCT lo.lab_items_code FROM lab_head h JOIN lab_order lo ON lo.lab_order_number=h.lab_order_number WHERE h.hn=? AND lo.lab_items_code IN (?,?) AND h.order_date BETWEEN ? AND ?',
+        [hn, m.hbv.lab, m.hcv.lab, fy.start, fy.end]
+      )
+    : await db.execute(
+        'SELECT DISTINCT lo.lab_items_code FROM lab_head h JOIN lab_order lo ON lo.lab_order_number=h.lab_order_number WHERE h.hn=? AND lo.lab_items_code IN (?,?)',
+        [hn, m.hbv.lab, m.hcv.lab]
+      );
   for (const r of labRows || []) {
     const code = Number(r.lab_items_code);
     if (code === m.hbv.lab) existingViruses.add('HBV');
     if (code === m.hcv.lab) existingViruses.add('HCV');
   }
 
-  const [feeRows] = await db.execute(
-    'SELECT DISTINCT icode FROM opitemrece WHERE hn=? AND icode IN (?,?)',
-    [hn, m.hbv.fee, m.hcv.fee]
-  );
+  const [feeRows] = fy
+    ? await db.execute(
+        'SELECT DISTINCT icode FROM opitemrece WHERE hn=? AND icode IN (?,?) AND vstdate BETWEEN ? AND ?',
+        [hn, m.hbv.fee, m.hcv.fee, fy.start, fy.end]
+      )
+    : await db.execute(
+        'SELECT DISTINCT icode FROM opitemrece WHERE hn=? AND icode IN (?,?)',
+        [hn, m.hbv.fee, m.hcv.fee]
+      );
   for (const r of feeRows || []) {
     const icode = String(r.icode || '').trim();
     if (icode === m.hbv.fee) existingViruses.add('HBV');
@@ -133,10 +174,15 @@ async function findExistingVirusesByHn(db, hn, { checkLedger = true, cfg = defau
   }
 
   // Always join ovst + pp_special_type because native HOSxP entries frequently leave pp_special.pp_special_code or hn empty.
-  const [ppRows] = await db.execute(
-    'SELECT DISTINCT t.pp_special_code FROM pp_special p JOIN ovst o ON o.vn=p.vn JOIN pp_special_type t ON t.pp_special_type_id=p.pp_special_type_id WHERE o.hn=? AND t.pp_special_code IN (?,?,?,?)',
-    [hn, m.hbv.ppPositive, m.hbv.ppNegative, m.hcv.ppPositive, m.hcv.ppNegative]
-  );
+  const [ppRows] = fy
+    ? await db.execute(
+        'SELECT DISTINCT t.pp_special_code FROM pp_special p JOIN ovst o ON o.vn=p.vn JOIN pp_special_type t ON t.pp_special_type_id=p.pp_special_type_id WHERE o.hn=? AND t.pp_special_code IN (?,?,?,?) AND o.vstdate BETWEEN ? AND ?',
+        [hn, m.hbv.ppPositive, m.hbv.ppNegative, m.hcv.ppPositive, m.hcv.ppNegative, fy.start, fy.end]
+      )
+    : await db.execute(
+        'SELECT DISTINCT t.pp_special_code FROM pp_special p JOIN ovst o ON o.vn=p.vn JOIN pp_special_type t ON t.pp_special_type_id=p.pp_special_type_id WHERE o.hn=? AND t.pp_special_code IN (?,?,?,?)',
+        [hn, m.hbv.ppPositive, m.hbv.ppNegative, m.hcv.ppPositive, m.hcv.ppNegative]
+      );
   for (const r of ppRows || []) {
     const pp = String(r.pp_special_code || '').trim();
     if (pp === m.hbv.ppPositive || pp === m.hbv.ppNegative) existingViruses.add('HBV');
@@ -144,10 +190,15 @@ async function findExistingVirusesByHn(db, hn, { checkLedger = true, cfg = defau
   }
 
   if (checkLedger) {
-    const [ledgerRows] = await db.execute(
-      'SELECT DISTINCT virus_type FROM survey_hep_import_ledger WHERE hn=?',
-      [hn]
-    );
+    const [ledgerRows] = fy
+      ? await db.execute(
+          'SELECT DISTINCT virus_type FROM survey_hep_import_ledger WHERE hn=? AND screen_date BETWEEN ? AND ?',
+          [hn, fy.start, fy.end]
+        )
+      : await db.execute(
+          'SELECT DISTINCT virus_type FROM survey_hep_import_ledger WHERE hn=?',
+          [hn]
+        );
     for (const r of ledgerRows || []) {
       const vt = String(r.virus_type || '').trim().toUpperCase();
       if (vt === 'HBV' || vt === 'HCV') existingViruses.add(vt);
@@ -168,6 +219,7 @@ async function targetCheck(
     snapshot = null,
     today = stamp().date,
     checkLedger = true,
+    allowAnnualRepeat = false,
     cfg = defaultCfg,
   }
 ) {
@@ -245,15 +297,25 @@ async function targetCheck(
     return { status: 'HN_LINK_CONFLICT' };
   }
 
-  const existingViruses = await findExistingVirusesByHn(db, hn, { checkLedger, cfg });
+  const hosxpVhv = await isHosxpVhv(db, target.person_id);
+  const effectiveAnnualRepeat = Boolean(allowAnnualRepeat || hosxpVhv);
+
+  const existingViruses = await findExistingVirusesByHn(db, hn, {
+    checkLedger,
+    allowAnnualRepeat: effectiveAnnualRepeat,
+    screenDate,
+    cfg,
+  });
   const virusesToWrite = requested.filter((v) => !existingViruses.has(v.virus));
   const skippedViruses = requested.filter((v) => existingViruses.has(v.virus)).map((v) => v.virus);
 
   if (virusesToWrite.length === 0) {
     return {
-      status: 'ALL_HEP_ALREADY_EXIST',
+      status: effectiveAnnualRepeat ? 'ALL_HEP_ALREADY_EXIST_THIS_FY' : 'ALL_HEP_ALREADY_EXIST',
       existingViruses: [...existingViruses],
       skippedViruses,
+      allowAnnualRepeat: effectiveAnnualRepeat,
+      isHosxpVhv: hosxpVhv,
     };
   }
 
@@ -270,6 +332,8 @@ async function targetCheck(
     existingViruses: [...existingViruses],
     estimatedPrice,
     servicePlaceTypeId: Number(servicePlaceTypeId) === 1 ? 1 : 2,
+    allowAnnualRepeat: effectiveAnnualRepeat,
+    isHosxpVhv: hosxpVhv,
   };
 }
 
@@ -402,6 +466,7 @@ async function writeHepVisitAttempt(
     hbvResult = '',
     hcvResult = '',
     servicePlaceTypeId = defaultCfg.mapping.defaultServicePlaceTypeId,
+    allowAnnualRepeat = false,
     snapshot = null,
     revalidate = async () => {},
     now = () => new Date(),
@@ -429,10 +494,17 @@ async function writeHepVisitAttempt(
   try {
     await db.beginTransaction();
 
-    const [old] = await db.execute(
+    const fy = thaiFiscalYearRange(screenDate);
+    const [allOld] = await db.execute(
       'SELECT * FROM survey_hep_import_ledger WHERE person_id=? FOR UPDATE',
       [pid]
     );
+    const old = allowAnnualRepeat && fy
+      ? allOld.filter((r) => {
+          const d = String(r.screen_date || '').slice(0, 10);
+          return d >= fy.start && d <= fy.end;
+        })
+      : allOld;
     if (old.length > 0) {
       const requested = cfg.buildRequestedViruses({ hbvResult, hcvResult }, cfg);
       const oldByVirus = new Map(old.map((r) => [String(r.virus_type).trim(), r]));
@@ -504,6 +576,7 @@ async function writeHepVisitAttempt(
       snapshot,
       today: at.date,
       checkLedger: true,
+      allowAnnualRepeat,
       cfg,
     });
     if (check.status !== 'READY_TO_IMPORT') {
@@ -750,8 +823,12 @@ async function writeHepVisitAttempt(
         hos_guid: guid(),
       });
 
+      const ledgerKey =
+        check.allowAnnualRepeat && fy
+          ? `${pid}:${v.virus}:fy${fy.fiscalYear}`
+          : `${pid}:${v.virus}`;
       const ledgerRow = {
-        ledger_key: `${pid}:${v.virus}`,
+        ledger_key: ledgerKey,
         person_id: pid,
         virus_type: v.virus,
         payload_hash: hash,
@@ -813,6 +890,8 @@ module.exports = {
   validCid,
   payloadHash,
   serial,
+  thaiFiscalYearRange,
+  isHosxpVhv,
   findExistingVirusesByHn,
   targetCheck,
   readBack,

@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS survey_hep_import_ledger (
   fee_code VARCHAR(20) NOT NULL,
   imported_at DATETIME NOT NULL,
   policy_version VARCHAR(40) NOT NULL,
-  UNIQUE KEY survey_hep_hn_virus (hn, virus_type),
+  UNIQUE KEY survey_hep_hn_virus_date (hn, virus_type, screen_date),
   KEY survey_hep_person (person_id),
   KEY survey_hep_vn (vn)
 ) ENGINE=InnoDB

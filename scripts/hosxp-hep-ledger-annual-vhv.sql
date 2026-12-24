@@ -1,0 +1,1 @@
+ALTER TABLE survey_hep_import_ledger DROP INDEX survey_hep_hn_virus, ADD UNIQUE KEY survey_hep_hn_virus_date (hn, virus_type, screen_date)

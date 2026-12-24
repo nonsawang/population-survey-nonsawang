@@ -44,6 +44,8 @@ const CONFLICT_LABELS_TH = Object.freeze({
   HN_LINK_CONFLICT: 'HN ในตาราง person และ patient ของ HOSxP ไม่ตรงกัน',
   ALL_HEP_ALREADY_EXIST:
     'ประวัติตรวจ HBV/HCV ทั้งหมดที่เลือกมีบันทึกใน HOSxP แล้ว (ตรวจซ้ำตลอดชีพ)',
+  ALL_HEP_ALREADY_EXIST_THIS_FY:
+    'ประวัติตรวจ HBV/HCV ของ อสม./กลุ่มเสี่ยง ครบแล้วในปีงบประมาณนี้',
   INVALID_BIRTH_DATE: 'วันเกิดไม่สอดคล้องกับวันที่คัดกรอง',
   VN_COLLISION_RETRY: 'เลข VN ชนกันในวินาทีเดียวกัน กรุณารันใหม่อีกครั้ง',
   REPLAY_PAYLOAD_CHANGED:
@@ -128,7 +130,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
   }
 
   const targetIds = approvedEntries.map(([pid]) => pid);
-  const [detailLogs, tableS4Rows, fallbackS4Logs, popRows] = await Promise.all([
+  const [detailLogs, tableS4Rows, fallbackS4Logs, popRows, vhvRows] = await Promise.all([
     readSupabase(
       source
         .from('activity_logs')
@@ -160,7 +162,17 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
         .select('person_id,cid,title,fname,lname,birth_date')
         .in('person_id', targetIds)
     ),
+    readOptionalTable(source.from('vhv_data').select('name')),
   ]);
+
+  const normVhvName = (raw) =>
+    String(raw || '')
+      .trim()
+      .replace(/^(นางสาว|น\.ส\.|นาง|นาย|ด\.ช\.|ด\.ญ\.)\s*/, '')
+      .replace(/\s+/g, ' ');
+  const vhvNameSet = new Set(
+    (vhvRows || []).map((v) => normVhvName(v.name)).filter(Boolean)
+  );
 
   const detailMap = new Map();
   for (const log of detailLogs || []) {
@@ -176,6 +188,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
       hcvResult,
       screenDate: String(parsed.screenDate || String(log.created_at || '').slice(0, 10)).trim(),
       servicePlaceTypeId: Number(parsed.servicePlaceTypeId) === 1 ? 1 : 2,
+      allowAnnualRepeat: parsed.allowAnnualRepeat === true,
       updatedAt: parsed.updatedAt || log.created_at || null,
       source: 'HEP_SCREENING_DETAIL',
     });
@@ -289,6 +302,10 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
     else if (dupCount > 1) preConflict = 'DUPLICATE_SOURCE_CID';
     else if (snapshotDuplicate) preConflict = 'SNAPSHOT_DUPLICATE_CID';
 
+    const personFullNorm = normVhvName(`${person.fname || ''} ${person.lname || ''}`);
+    const isVhvByDirectory = Boolean(personFullNorm && vhvNameSet.has(personFullNorm));
+    const allowAnnualRepeat = Boolean(resolvedRecord?.allowAnnualRepeat || isVhvByDirectory);
+
     return {
       personId: pid,
       approval,
@@ -298,6 +315,8 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
       hbvResult,
       hcvResult,
       servicePlaceTypeId,
+      allowAnnualRepeat,
+      isVhvByDirectory,
       recordSource: resolvedRecord?.source || null,
       preConflict,
     };
@@ -469,22 +488,30 @@ async function runImport(config, args = process.argv, deps = {}) {
         let ledgerRows = [];
         if (preflight.ledgerInstalled) {
           const [rows] = await db.execute(
-            'SELECT ledger_key,virus_type,vn,lab_result,pp_special_code FROM survey_hep_import_ledger WHERE person_id=?',
+            'SELECT ledger_key,virus_type,vn,screen_date,lab_result,pp_special_code FROM survey_hep_import_ledger WHERE person_id=?',
             [c.personId]
           );
           ledgerRows = rows || [];
         }
+        const { thaiFiscalYearRange } = require('./hosxp-hep-writer.cjs');
+        const fy = c.allowAnnualRepeat ? thaiFiscalYearRange(c.screenDate) : null;
+        const scopedLedgerRows = fy
+          ? ledgerRows.filter((r) => {
+              const d = String(r.screen_date || '').slice(0, 10);
+              return d >= fy.start && d <= fy.end;
+            })
+          : ledgerRows;
         const requested = cfg.buildRequestedViruses({
           hbvResult: c.hbvResult,
           hcvResult: c.hcvResult,
         });
-        const ledgerSet = new Set(ledgerRows.map((r) => String(r.virus_type).trim()));
+        const ledgerSet = new Set(scopedLedgerRows.map((r) => String(r.virus_type).trim()));
         if (requested.length > 0 && requested.every((v) => ledgerSet.has(v.virus))) {
           report.results.push({
             personId: c.personId,
             screenDate: c.screenDate,
             status: 'ALREADY_IN_LEDGER',
-            hosxpVn: ledgerRows[0]?.vn || '',
+            hosxpVn: scopedLedgerRows[0]?.vn || '',
             writtenViruses: [...ledgerSet],
           });
           continue;
@@ -499,6 +526,7 @@ async function runImport(config, args = process.argv, deps = {}) {
             hbvResult: c.hbvResult,
             hcvResult: c.hcvResult,
             servicePlaceTypeId: c.servicePlaceTypeId,
+            allowAnnualRepeat: c.allowAnnualRepeat,
             snapshot: c.snapshot,
             today,
             checkLedger: Boolean(preflight.ledgerInstalled),
@@ -554,6 +582,7 @@ async function runImport(config, args = process.argv, deps = {}) {
           hbvResult: c.hbvResult,
           hcvResult: c.hcvResult,
           servicePlaceTypeId: c.servicePlaceTypeId,
+          allowAnnualRepeat: c.allowAnnualRepeat,
           snapshot: c.snapshot,
           revalidate,
           cfg,

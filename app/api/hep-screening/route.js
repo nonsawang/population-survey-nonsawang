@@ -90,6 +90,34 @@ function mapPopulationRow(r) {
   };
 }
 
+function normalizePersonName(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^(นางสาว|น\.ส\.|นาง|นาย|ด\.ช\.|ด\.ญ\.)\s*/, '')
+    .replace(/\s+/g, ' ');
+}
+
+function isNameInVhvSet(person, vhvNameSet) {
+  if (!person || !vhvNameSet || vhvNameSet.size === 0) return false;
+  const norm = normalizePersonName(`${person.fname || ''} ${person.lname || ''}`);
+  return Boolean(norm && vhvNameSet.has(norm));
+}
+
+async function loadVhvNameSet(url, headers) {
+  const res = await fetchAllPages(url, '/rest/v1/vhv_data?select=name', headers, 1000, 5).catch(() => ({
+    ok: false,
+    rows: [],
+  }));
+  const set = new Set();
+  if (res.ok) {
+    for (const r of res.rows) {
+      const n = normalizePersonName(r.name);
+      if (n) set.add(n);
+    }
+  }
+  return set;
+}
+
 function parseDetailRow(row) {
   const pid = String(row?.target_id || '').trim();
   const parsed = parseJsonSafe(row?.details);
@@ -103,6 +131,7 @@ function parseDetailRow(row) {
     hcvResult,
     screenDate: String(parsed.screenDate || String(row.created_at || '').slice(0, 10)).trim(),
     servicePlaceTypeId: Number(parsed.servicePlaceTypeId) === 1 ? 1 : 2,
+    allowAnnualRepeat: typeof parsed.allowAnnualRepeat === 'boolean' ? parsed.allowAnnualRepeat : null,
     note: String(parsed.note || '').trim(),
     recordedBy: String(parsed.recordedBy || row.username || '').trim(),
     updatedAt: parsed.updatedAt || row.created_at || null,
@@ -229,7 +258,7 @@ export async function GET(request) {
 
     if (singlePersonId) {
       const encodedId = encodeURIComponent(singlePersonId);
-      const [popRes, detailRes, syncRes, closeRes, s4Map] = await Promise.all([
+      const [popRes, detailRes, syncRes, closeRes, s4Map, vhvNameSet] = await Promise.all([
         fetch(
           `${url}/rest/v1/population?person_id=eq.${encodedId}&select=person_id,cid,title,fname,lname,birth_date,moo,house,vhv,hep_screen,hep_date,updated_at&limit=1`,
           { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }
@@ -247,6 +276,7 @@ export async function GET(request) {
           { headers, cache: 'no-store', signal: AbortSignal.timeout(15000) }
         ),
         loadAnnualS4Map(url, headers, [singlePersonId]),
+        loadVhvNameSet(url, headers),
       ]);
 
       if (!popRes.ok) {
@@ -279,8 +309,13 @@ export async function GET(request) {
         syncState: syncParsed?.syncState || null,
         closeState,
       });
+      const isVhvPerson = isNameInVhvSet(popRow, vhvNameSet);
+      const allowAnnualRepeat =
+        detailRecord?.allowAnnualRepeat !== null && detailRecord?.allowAnnualRepeat !== undefined
+          ? detailRecord.allowAnnualRepeat
+          : isVhvPerson;
 
-      return authResponse({ ok: true, item });
+      return authResponse({ ok: true, item: { ...item, isVhvPerson, allowAnnualRepeat } });
     }
 
     const statusFilter = String(searchParams.get('status') || 'all').trim();
@@ -293,7 +328,7 @@ export async function GET(request) {
       .replace(/[๐-๙]/g, (c) => String(c.charCodeAt(0) - 3664))
       .toLowerCase();
 
-    const [detailLogRes, s4Map, legacyPopRes, syncLogRes, closeLogRes] = await Promise.all([
+    const [detailLogRes, s4Map, legacyPopRes, syncLogRes, closeLogRes, vhvNameSet] = await Promise.all([
       fetchAllPages(
         url,
         '/rest/v1/activity_logs?action=eq.HEP_SCREENING_DETAIL&select=target_id,details,username,created_at&order=created_at.desc,id.desc',
@@ -323,6 +358,7 @@ export async function GET(request) {
         1000,
         10
       ).catch(() => ({ ok: false, rows: [] })),
+      loadVhvNameSet(url, headers),
     ]);
 
     const detailMap = new Map();
@@ -408,15 +444,21 @@ export async function GET(request) {
         closeList.find((c) => (hosxpVn ? c.vn === hosxpVn : Boolean(c.vn))) ||
         closeList[0] ||
         null;
+      const detailRecord = detailMap.get(pid) || null;
       const item = assessHepScreeningForHosxp({
         person,
-        detailRecord: detailMap.get(pid) || null,
+        detailRecord,
         annualS4Record: s4Map.get(pid) || null,
         syncState,
         closeState,
       });
+      const isVhvPerson = isNameInVhvSet(person, vhvNameSet);
+      const allowAnnualRepeat =
+        detailRecord?.allowAnnualRepeat !== null && detailRecord?.allowAnnualRepeat !== undefined
+          ? detailRecord.allowAnnualRepeat
+          : isVhvPerson;
       if (item.moo) villagesSet.add(item.moo);
-      assessedAll.push(item);
+      assessedAll.push({ ...item, isVhvPerson, allowAnnualRepeat });
     }
 
     const scopedBase = assessedAll.filter((item) => {
@@ -579,6 +621,7 @@ export async function POST(request) {
     }
     const screenDate = dateCheck.date;
     const servicePlaceTypeId = Number(body?.servicePlaceTypeId) === 1 ? 1 : 2;
+    const allowAnnualRepeat = Boolean(body?.allowAnnualRepeat);
     const note = String(body?.note || '').trim().slice(0, 200);
     const combinedResult = deriveCombinedHepSummary(hbvResult, hcvResult);
 
@@ -627,6 +670,7 @@ export async function POST(request) {
               combinedResult,
               screenDate,
               servicePlaceTypeId,
+              allowAnnualRepeat,
               note,
               recordedBy: actorName,
               updatedAt: nowIso,
@@ -651,6 +695,7 @@ export async function POST(request) {
         combinedResult,
         screenDate,
         servicePlaceTypeId,
+        allowAnnualRepeat,
         hosxp: buildHepHosxpCodes({ hbvResult, hcvResult }),
       });
     } catch {

@@ -99,7 +99,7 @@ function makeFakeMysql({
         const list = (current.survey_hep_import_ledger || []).filter((r) => r.person_id === args[0]);
         return [list];
       }
-      if (sql.startsWith('SELECT ledger_key,virus_type,vn,lab_result,pp_special_code FROM survey_hep_import_ledger')) {
+      if (sql.includes('FROM survey_hep_import_ledger WHERE person_id=?') && !sql.includes('FOR UPDATE')) {
         const list = (saved.survey_hep_import_ledger || []).filter((r) => r.person_id === args[0]);
         return [list];
       }

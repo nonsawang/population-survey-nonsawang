@@ -64,8 +64,9 @@ export default function ScreeningPage() {
   const [hepHbv, setHepHbv] = useState('');
   const [hepHcv, setHepHcv] = useState('');
   const [hepPlace, setHepPlace] = useState(2);
+  const [hepAllowAnnualRepeat, setHepAllowAnnualRepeat] = useState(false);
   const [hepDetailLoading, setHepDetailLoading] = useState(false);
-  const [hepLoaded, setHepLoaded] = useState({ hbv: '', hcv: '', place: 2, sourceLabel: '' });
+  const [hepLoaded, setHepLoaded] = useState({ hbv: '', hcv: '', place: 2, allowAnnualRepeat: false, sourceLabel: '' });
   const [stats, setStats] = useState(null);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -195,7 +196,8 @@ export default function ScreeningPage() {
     setHepHbv('');
     setHepHcv('');
     setHepPlace(2);
-    setHepLoaded({ hbv: '', hcv: '', place: 2, sourceLabel: '' });
+    setHepAllowAnnualRepeat(false);
+    setHepLoaded({ hbv: '', hcv: '', place: 2, allowAnnualRepeat: false, sourceLabel: '' });
     setHepDetailLoading(true);
     fetch(`/api/hep-screening?personId=${encodeURIComponent(selected.personId)}`, {
       cache: 'no-store',
@@ -207,13 +209,16 @@ export default function ScreeningPage() {
         const nextHbv = j.item.hbvResult || '';
         const nextHcv = j.item.hcvResult || '';
         const nextPlace = Number(j.item.servicePlaceTypeId) === 1 ? 1 : 2;
+        const nextAnnual = Boolean(j.item.allowAnnualRepeat || j.item.isVhvPerson);
         setHepHbv(nextHbv);
         setHepHcv(nextHcv);
         setHepPlace(nextPlace);
+        setHepAllowAnnualRepeat(nextAnnual);
         setHepLoaded({
           hbv: nextHbv,
           hcv: nextHcv,
           place: nextPlace,
+          allowAnnualRepeat: nextAnnual,
           sourceLabel: j.item.sourceLabel || '',
         });
         if (j.item.screenDate && (!selected.screenDate || selected.screenDate === '-')) {
@@ -241,6 +246,7 @@ export default function ScreeningPage() {
       ? hepHbv !== hepLoaded.hbv ||
         hepHcv !== hepLoaded.hcv ||
         hepPlace !== hepLoaded.place ||
+        hepAllowAnnualRepeat !== hepLoaded.allowAnnualRepeat ||
         screenDate !==
           (selected.screenDate && selected.screenDate !== '-' ? selected.screenDate : screeningToday())
       : result !== (selected.hasResult ? selected.status : '') ||
@@ -342,6 +348,7 @@ export default function ScreeningPage() {
             hcvResult: hepHcv,
             screenDate,
             servicePlaceTypeId: hepPlace,
+            allowAnnualRepeat: hepAllowAnnualRepeat,
           }),
         });
         const j = await res.json().catch(() => ({}));
@@ -353,6 +360,7 @@ export default function ScreeningPage() {
           hbv: j.hbvResult,
           hcv: j.hcvResult,
           place: j.servicePlaceTypeId,
+          allowAnnualRepeat: Boolean(j.allowAnnualRepeat),
           sourceLabel: 'หน้าคัดกรอง HBV/HCV',
         });
         setSelected((p) => ({
@@ -980,6 +988,23 @@ export default function ScreeningPage() {
                               <option value={2}>2 — นอกสถานบริการ (เชิงรุกชุมชน)</option>
                               <option value={1}>1 — ในสถานบริการ (รพ.สต.)</option>
                             </select>
+                            <div className="form-check mt-2">
+                              <input
+                                id="hep-annual-vhv"
+                                type="checkbox"
+                                className="form-check-input"
+                                disabled={saving}
+                                checked={hepAllowAnnualRepeat}
+                                onChange={(e) => {
+                                  setHepAllowAnnualRepeat(e.target.checked);
+                                  setSaveMessage('');
+                                  setSaveOk(false);
+                                }}
+                              />
+                              <label htmlFor="hep-annual-vhv" className="form-check-label small fw-semibold">
+                                👩‍⚕️ อสม. / กลุ่มเสี่ยง (ตรวจซ้ำได้ปีงบฯ ละ 1 ครั้ง)
+                              </label>
+                            </div>
                             <div className="small text-muted mt-2">
                               ตรวจสอบคิวส่งเข้า HOSxP ได้ที่หน้า{' '}
                               <a href="/hosxp-review#hep-queue" className="fw-semibold">

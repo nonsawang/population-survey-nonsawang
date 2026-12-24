@@ -58,6 +58,7 @@ export default function HepScreeningHosxpQueue({ user }) {
   const [editHcv, setEditHcv] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editPlace, setEditPlace] = useState(2);
+  const [editAllowAnnualRepeat, setEditAllowAnnualRepeat] = useState(false);
   const [editNote, setEditNote] = useState('');
   const [savingEdit, setSavingEdit] = useState(false);
   const [editError, setEditError] = useState('');
@@ -289,6 +290,7 @@ export default function HepScreeningHosxpQueue({ user }) {
     setEditHcv(item.hcvResult || '');
     setEditDate(item.screenDate || todayBangkok());
     setEditPlace(Number(item.servicePlaceTypeId) === 1 ? 1 : 2);
+    setEditAllowAnnualRepeat(Boolean(item.allowAnnualRepeat || item.isVhvPerson));
     setEditNote(item.note || '');
     setEditError('');
   };
@@ -314,6 +316,7 @@ export default function HepScreeningHosxpQueue({ user }) {
           hcvResult: editHcv,
           screenDate: editDate,
           servicePlaceTypeId: editPlace,
+          allowAnnualRepeat: editAllowAnnualRepeat,
           note: editNote.trim(),
         }),
       });
@@ -774,6 +777,14 @@ export default function HepScreeningHosxpQueue({ user }) {
                                 เกิดก่อน 2535
                               </span>
                             )}
+                            {(item.allowAnnualRepeat || item.isVhvPerson) && (
+                              <span
+                                className="badge bg-info-subtle text-info-emphasis border border-info-subtle"
+                                style={{ fontSize: '.68rem' }}
+                              >
+                                👩‍⚕️ อสม. (ตรวจซ้ำได้ทุกปีงบฯ)
+                              </span>
+                            )}
                             <span className="badge bg-light text-dark border" style={{ fontSize: '.68rem' }}>
                               {item.sourceLabel}
                             </span>
@@ -1217,6 +1228,20 @@ export default function HepScreeningHosxpQueue({ user }) {
                       <option value={1}>1 — ในสถานบริการ</option>
                     </select>
                   </div>
+                </div>
+
+                <div className="form-check mb-2">
+                  <input
+                    id="hep-edit-annual-vhv"
+                    type="checkbox"
+                    className="form-check-input"
+                    disabled={savingEdit}
+                    checked={editAllowAnnualRepeat}
+                    onChange={(e) => setEditAllowAnnualRepeat(e.target.checked)}
+                  />
+                  <label htmlFor="hep-edit-annual-vhv" className="form-check-label small fw-semibold">
+                    👩‍⚕️ อสม. / กลุ่มเสี่ยง (อนุญาตตรวจซ้ำได้ปีงบประมาณละ 1 ครั้ง)
+                  </label>
                 </div>
 
                 <div className="mb-2">
