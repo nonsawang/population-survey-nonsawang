@@ -318,6 +318,7 @@ export default function ScreeningPage() {
         if(error) throw error;
         setCandidates((data.rows||[]).map(r=>({
           personId:r.person_id,cid:r.cid||'-',name:(r.title||'')+(r.fname||'')+' '+(r.lname||''),
+          birthDate:r.birth_date||'',
           eligible:r.eligible,age:calculateAge(r.birth_date),house:r.house,moo:r.moo,status:r.screen_result||'-',
           screenDate:r.screen_date||'-',hasResult:!['','-','รอผล'].includes(r.screen_result||'')
         })));

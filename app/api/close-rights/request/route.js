@@ -11,6 +11,13 @@ import {
 } from '@/lib/server-auth';
 import { cleanCidDigits } from '@/lib/screening-2570-hosxp.mjs';
 import { loadSinglePersonHepSnapshot } from '@/lib/hep-screening-server.mjs';
+import {
+  VERIFICATION_METHODS,
+  normalizeVerificationPayload,
+  verifyMobileLast4AndDob,
+  verifyMobileCid13,
+  buildCloseIdentityAuditDetails,
+} from '@/lib/close-rights-identity.mjs';
 
 export const runtime = 'nodejs';
 
@@ -26,7 +33,120 @@ const ERROR_MESSAGES = {
   CURRENT_DAY_HEP_REQUIRED: 'ต้องบันทึกผลแยก HBV / HCV ของวันนี้ก่อนปิดสิทธิ์',
   HEP_APPROVAL_REQUIRED: 'รายการนี้ยังไม่ได้อนุมัติผล HBV/HCV ส่ง LAN กรุณาอนุมัติผลก่อน',
   HEP_VISIT_REQUIRED: 'ยังไม่มีเลข VN จาก HOSxP (รอตัวเชื่อม LAN นำเข้า Visit ก่อนกดปิดสิทธิ์)',
+  MOBILE_IDENTITY_MISMATCH: 'เลขท้าย 4 หลักหรือวันเกิดไม่ตรงกับข้อมูลผู้รับบริการในฐานข้อมูล',
+  PHYSICAL_CARD_ATTESTATION_REQUIRED: 'กรุณาติ๊กยืนยันว่าตรวจบัตรประชาชนตัวจริงต่อหน้าผู้รับบริการแล้ว',
 };
+
+async function loadPersonIdentity(url, key, personId) {
+  const encoded = encodeURIComponent(String(personId || '').trim());
+  const res = await fetch(
+    `${url}/rest/v1/population?person_id=eq.${encoded}&select=person_id,cid,birth_date&limit=1`,
+    {
+      headers: { apikey: key, Authorization: `Bearer ${key}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10000),
+    }
+  );
+  if (!res.ok) return null;
+  const rows = await res.json().catch(() => []);
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
+async function verifyMobileIdentityServer({ url, key, personId, cardCid, verification }) {
+  const method = verification?.method;
+  if (
+    method !== VERIFICATION_METHODS.MOBILE_LAST4_DOB &&
+    method !== VERIFICATION_METHODS.MOBILE_CID13
+  ) {
+    return { ok: true };
+  }
+
+  const pop = await loadPersonIdentity(url, key, personId);
+  if (!pop) {
+    return {
+      ok: false,
+      status: 409,
+      code: 'CARD_IDENTITY_MISMATCH',
+      error: ERROR_MESSAGES.CARD_IDENTITY_MISMATCH,
+    };
+  }
+
+  if (method === VERIFICATION_METHODS.MOBILE_LAST4_DOB) {
+    const check = verifyMobileLast4AndDob({
+      personCid: pop.cid,
+      personBirthDate: pop.birth_date,
+      last4: verification.last4,
+      isoBirthDate: verification.birthDate,
+      sawPhysicalCard: verification.sawPhysicalCard,
+    });
+    if (!check.ok) {
+      return {
+        ok: false,
+        status: check.code === 'MOBILE_IDENTITY_MISMATCH' ? 409 : 400,
+        code: check.code,
+        error: check.error,
+      };
+    }
+    if (cleanCidDigits(pop.cid) !== cleanCidDigits(cardCid)) {
+      return {
+        ok: false,
+        status: 409,
+        code: 'CARD_IDENTITY_MISMATCH',
+        error: ERROR_MESSAGES.CARD_IDENTITY_MISMATCH,
+      };
+    }
+    return { ok: true };
+  }
+
+  const check = verifyMobileCid13({
+    personCid: pop.cid,
+    inputCid: cardCid,
+    sawPhysicalCard: verification.sawPhysicalCard,
+  });
+  if (!check.ok) {
+    return {
+      ok: false,
+      status: check.code === 'MOBILE_IDENTITY_MISMATCH' ? 409 : 400,
+      code: check.code,
+      error: check.error,
+    };
+  }
+  return { ok: true };
+}
+
+async function recordCloseIdentityAudit(url, key, { user, kpi, intentId, vn, personId, cardCid, verification }) {
+  try {
+    const details = buildCloseIdentityAuditDetails({
+      kpi,
+      intentId,
+      vn,
+      personId,
+      cardCid,
+      verification,
+      verifiedAt: new Date().toISOString(),
+    });
+    await fetch(`${url}/rest/v1/activity_logs`, {
+      method: 'POST',
+      headers: {
+        apikey: key,
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify([
+        {
+          user_id: user?.userId || null,
+          username: user?.username || 'staff',
+          action: 'CLOSE_RIGHTS_IDENTITY_VERIFY',
+          target_id: personId,
+          details: JSON.stringify(details),
+        },
+      ]),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    // Audit write is best-effort and must never abort an already-created close intent.
+  }
+}
 
 export async function POST(request) {
   if (!sameOrigin(request) || isReadOnly()) {
@@ -35,10 +155,16 @@ export async function POST(request) {
 
   let body;
   try {
-    body = await readBody(request, 2048);
+    body = await readBody(request, 4096);
   } catch {
     return authResponse({ error: 'รูปแบบข้อมูลไม่ถูกต้อง' }, 400);
   }
+
+  const verificationCheck = normalizeVerificationPayload(body?.verification);
+  if (!verificationCheck.ok) {
+    return authResponse({ error: verificationCheck.error }, 400);
+  }
+  const verification = verificationCheck.verification;
 
   const kpi = typeof body?.kpi === 'string' && body.kpi.trim() ? body.kpi.trim() : 'FOBT';
 
@@ -73,6 +199,20 @@ export async function POST(request) {
       }
 
       const { url, key } = databaseConfig(true);
+      const mobileCheck = await verifyMobileIdentityServer({
+        url,
+        key,
+        personId,
+        cardCid,
+        verification,
+      });
+      if (!mobileCheck.ok) {
+        return authResponse(
+          { error: mobileCheck.error, code: mobileCheck.code },
+          mobileCheck.status
+        );
+      }
+
       const snap = await loadSinglePersonHepSnapshot(url, key, personId);
       if (!snap || cleanCidDigits(snap.item.cid) !== cardCid) {
         return authResponse(
@@ -127,6 +267,7 @@ export async function POST(request) {
         actorId: user.userId,
         actorUsername: user.username,
         state: 'pending',
+        verificationMethod: verification.method,
         requestedAt: nowIso,
         updatedAt: nowIso,
       };
@@ -154,11 +295,22 @@ export async function POST(request) {
         return authResponse({ error: 'รับคำสั่งไม่สำเร็จ กรุณาลองใหม่' }, 503);
       }
 
+      await recordCloseIdentityAudit(url, key, {
+        user,
+        kpi: 'HEP',
+        intentId,
+        vn,
+        personId,
+        cardCid,
+        verification,
+      });
+
       return authResponse(
         {
           id: intentId,
           state: 'pending',
           sent: false,
+          verificationMethod: verification.method,
           message:
             'รับคำสั่งเข้าคิวปิดสิทธิ์ HBV/HCV เรียบร้อยแล้ว ตัวเชื่อม LAN จะตรวจสอบ Visit และส่งปิดสิทธิ์ไปยัง สปสช.',
         },
@@ -181,6 +333,26 @@ export async function POST(request) {
     return authResponse({ error: 'กรุณาอ่านบัตรและตรวจรายการก่อนยืนยัน' }, 400);
   }
   try {
+    const user = await currentUser(token);
+    if (!user || !['staff', 'admin'].includes(user.role)) {
+      return authResponse({ error: 'เฉพาะเจ้าหน้าที่' }, 403);
+    }
+
+    const { url: privUrl, key: privKey } = databaseConfig(true);
+    const mobileCheck = await verifyMobileIdentityServer({
+      url: privUrl,
+      key: privKey,
+      personId: body.personId,
+      cardCid: body.cardCid,
+      verification,
+    });
+    if (!mobileCheck.ok) {
+      return authResponse(
+        { error: mobileCheck.error, code: mobileCheck.code },
+        mobileCheck.status
+      );
+    }
+
     const { url, key } = databaseConfig(false);
     const res = await fetch(`${url}/rest/v1/rpc/fit_close_request`, {
       method: 'POST',
@@ -213,11 +385,23 @@ export async function POST(request) {
         409
       );
     }
+
+    await recordCloseIdentityAudit(privUrl, privKey, {
+      user,
+      kpi: 'FOBT',
+      intentId: payload.id || '',
+      vn: payload.vn || '',
+      personId: body.personId,
+      cardCid: body.cardCid,
+      verification,
+    });
+
     return authResponse(
       {
         id: payload.id,
         state: payload.state,
         sent: false,
+        verificationMethod: verification.method,
         message:
           'รับคำสั่งเข้าคิวปิดสิทธิ์เรียบร้อยแล้ว ตัวเชื่อม LAN จะตรวจสอบ Visit และส่งปิดสิทธิ์ไปยัง สปสช.',
       },
