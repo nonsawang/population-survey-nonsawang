@@ -274,7 +274,13 @@ const VALID_CID = makeValidCid('145990000012');
       icd10_codes: ['Z012'],
       pp_special_codes: ['1B1260'],
       gum_sextants: { '1': 9, '2': 9, '3': 9, '4': 9, '5': 9, '6': 9 },
-      summary: { pteeth: 27, gumResult: 9, needFluoride: 'Y' },
+      care_text: 'แนะนำแปรงฟันวันละ 2 ครั้งด้วยยาสีฟันฟลูออไรด์',
+      summary: {
+        pteeth: 27,
+        gumResult: 9,
+        needFluoride: 'Y',
+        adviceFlags: { advice1: 'N', advice2: 'N', advice3: 'Y', advice4: 'Y', advice5: 'N', advice6: 'N', advice7: 'N', advice8: 'Y' },
+      },
     },
     now: () => new Date('2026-12-24T06:57:51Z'),
     cfg,
@@ -296,7 +302,12 @@ const VALID_CID = makeValidCid('145990000012');
   const refScreen = refRows.find((x) => x.table === 'opdscreen').row;
   assert.equal(refScreen.cc, 'ออกหน่วยตรวจสุขภาพช่องปากในชุมชน');
   assert.equal(refScreen.checkup, 'Y');
+  assert.equal(refScreen.advice1, 'N');
+  assert.equal(refScreen.advice2, 'N');
   assert.equal(refScreen.advice3, 'Y');
+  assert.equal(refScreen.advice4, 'Y');
+  assert.equal(refScreen.advice8, 'Y');
+  assert.equal(refScreen.advice7_note, 'แนะนำแปรงฟันวันละ 2 ครั้งด้วยยาสีฟันฟลูออไรด์');
   assert.equal(refScreen.found_allergy, 'N');
 
   const refDx = refRows.filter((x) => x.table === 'ovstdiag').map((x) => x.row);

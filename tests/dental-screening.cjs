@@ -91,6 +91,17 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   assert.equal(sMixed.needSealant, 1);
   assert.equal(sMixed.needSealantTc, '16');
 
+  // 2b. HOSxP advice flags & care presets
+  assert.equal(dental.HOSXP_ADVICE_OPTIONS.length, 7);
+  assert.ok(dental.DENTAL_CARE_TEXT_PRESETS.length >= 4);
+  assert.equal(dental.createDefaultAdviceFlags().advice3, 'Y');
+  assert.equal(dental.createDefaultAdviceFlags().advice1, 'N');
+  const normAdvice = dental.normalizeAdviceFlags({ advice2: 'Y', advice4: true });
+  assert.equal(normAdvice.advice2, 'Y');
+  assert.equal(normAdvice.advice4, 'Y');
+  assert.equal(normAdvice.advice3, 'N');
+  assert.equal(sHealthy.adviceFlags.advice3, 'Y');
+
   // 3. Print HTML escaping
   const html = dental.buildDentalPrintHtml({
     person: { name: '<script>alert(1)</script>', age: 10, house: '1/2', moo: '3' },

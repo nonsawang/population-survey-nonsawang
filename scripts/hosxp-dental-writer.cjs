@@ -141,6 +141,27 @@ function resolvePersonScreenPlan({ age, summary = {}, servicePlaceTypeId = 1, sc
   return null;
 }
 
+function resolveAdviceFlags(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      advice1: 'N',
+      advice2: 'N',
+      advice3: 'Y',
+      advice4: 'N',
+      advice5: 'N',
+      advice6: 'N',
+      advice7: 'N',
+      advice8: 'N',
+    };
+  }
+  const out = {};
+  for (const key of ['advice1', 'advice2', 'advice3', 'advice4', 'advice5', 'advice6', 'advice7', 'advice8']) {
+    const val = raw[key];
+    out[key] = val === 'Y' || val === true ? 'Y' : 'N';
+  }
+  return out;
+}
+
 async function insert(db, table, values) {
   const keys = Object.keys(values);
   await db.execute(
@@ -397,13 +418,15 @@ async function writeDentalAttempt(
         update_datetime: nowDatetime,
         last_check_datetime: nowDatetime,
       });
+      const adviceFlags = resolveAdviceFlags(record?.summary?.adviceFlags);
       await insert(db, 'opdscreen', {
         ...common,
         hos_guid: guid(),
         cc: ccText,
         screen_dep: cfg.mapping.department,
         checkup: 'Y',
-        advice3: 'Y',
+        ...adviceFlags,
+        advice7_note: String(record?.care_text || '').trim() || '',
         found_allergy: 'N',
       });
       await insert(db, 'ovstdiag', {

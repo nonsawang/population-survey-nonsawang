@@ -11,10 +11,12 @@ import { getSavedCardSource, readCardWithSource } from '@/lib/eform-card.mjs';
 import {
   buildDentalPrintHtml,
   computeDentalSummary,
+  createDefaultAdviceFlags,
   createDefaultGumSextants,
   createDefaultTeethMap,
   defaultDentitionMode,
   defaultDtmainCodes,
+  DENTAL_CARE_TEXT_PRESETS,
   DENTAL_CARE_TYPES,
   DENTAL_GUM_MAP,
   DENTAL_NPROSTHESIS_TYPES,
@@ -22,8 +24,10 @@ import {
   DENTAL_SCHOOL_TYPES,
   DENTAL_SERVICE_PLACES,
   DENTURE_TYPES,
+  HOSXP_ADVICE_OPTIONS,
   HOSXP_DTTM_PRESETS,
   inferDentalCareTypeId,
+  normalizeAdviceFlags,
   normalizeGumSextants,
   normalizeTeethMap,
   PP_SPECIAL_ORAL_OPTIONS,
@@ -91,7 +95,7 @@ export default function DentalScreeningPage() {
   const [gumSextants, setGumSextants] = useState(() => createDefaultGumSextants());
   const [undoStack, setUndoStack] = useState([]);
   const [dtmainCodes, setDtmainCodes] = useState(['000167', '000051']);
-  const [overrides, setOverrides] = useState({
+  const [overrides, setOverrides] = useState(() => ({
     needFluoride: '',
     needScaling: '',
     nprosthesisId: '',
@@ -99,7 +103,8 @@ export default function DentalScreeningPage() {
     permanentProst: 0,
     prosthesisProst: 0,
     ppSpecialCodes: null,
-  });
+    adviceFlags: createDefaultAdviceFlags(),
+  }));
   const [careText, setCareText] = useState('');
   const [treatmentPlan, setTreatmentPlan] = useState('');
   const [saving, setSaving] = useState(false);
@@ -188,6 +193,7 @@ export default function DentalScreeningPage() {
       permanentProst: Number(s.permanentProst || 0),
       prosthesisProst: Number(s.prosthesisProst || 0),
       ppSpecialCodes: Array.isArray(rec?.pp_special_codes) ? rec.pp_special_codes : null,
+      adviceFlags: normalizeAdviceFlags(s.adviceFlags),
     });
     setCareText(rec?.care_text || '');
     setTreatmentPlan(rec?.treatment_plan || '');
@@ -219,6 +225,7 @@ export default function DentalScreeningPage() {
       permanentProst: 0,
       prosthesisProst: 0,
       ppSpecialCodes: null,
+      adviceFlags: createDefaultAdviceFlags(),
     });
     setCareText('');
     setTreatmentPlan('');
@@ -341,6 +348,7 @@ export default function DentalScreeningPage() {
           permanentProst: Number(overrides.permanentProst || 0),
           prosthesisProst: Number(overrides.prosthesisProst || 0),
           ppSpecialCodes: Array.isArray(overrides.ppSpecialCodes) ? overrides.ppSpecialCodes : undefined,
+          adviceFlags: normalizeAdviceFlags(overrides.adviceFlags),
         },
       }),
     [teethMap, gumSextants, dentitionMode, selected?.age, dentalCareTypeId, overrides]
@@ -361,6 +369,28 @@ export default function DentalScreeningPage() {
         ? current.filter((c) => c !== code)
         : [...current, code];
       return { ...prev, ppSpecialCodes: next };
+    });
+  };
+
+  const toggleAdviceFlag = (key) => {
+    setOverrides((prev) => {
+      const current = normalizeAdviceFlags(prev.adviceFlags);
+      return {
+        ...prev,
+        adviceFlags: {
+          ...current,
+          [key]: current[key] === 'Y' ? 'N' : 'Y',
+        },
+      };
+    });
+  };
+
+  const appendCarePreset = (text) => {
+    setCareText((prev) => {
+      const current = String(prev || '').trim();
+      if (!current) return text;
+      if (current.includes(text)) return current;
+      return `${current}, ${text}`;
     });
   };
 
@@ -396,6 +426,7 @@ export default function DentalScreeningPage() {
             ppSpecialCodes: Array.isArray(overrides.ppSpecialCodes)
               ? overrides.ppSpecialCodes
               : liveSummary.ppSpecialCodes,
+            adviceFlags: normalizeAdviceFlags(overrides.adviceFlags),
           },
           careText,
           treatmentPlan,
@@ -1055,8 +1086,46 @@ export default function DentalScreeningPage() {
                   </div>
                 )}
                 <div className="row g-2 mt-1">
+                  <div className="col-12">
+                    <div className="small fw-bold mb-1">การให้คำแนะนำ (ตาม HOSxP):</div>
+                    <div className="d-flex flex-wrap gap-1 mb-2">
+                      {HOSXP_ADVICE_OPTIONS.map((opt) => {
+                        const checked = normalizeAdviceFlags(overrides.adviceFlags)[opt.key] === 'Y';
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => toggleAdviceFlag(opt.key)}
+                            aria-pressed={checked}
+                            className={`btn btn-sm ${
+                              checked ? 'btn-primary text-white' : 'btn-outline-secondary'
+                            }`}
+                            style={{ borderRadius: 999, fontSize: '.76rem', minHeight: 34 }}
+                          >
+                            {checked ? '✓ ' : ''}
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                   <div className="col-12 col-md-6">
-                    <label className="form-label small fw-bold mb-1">คำแนะนำ/หมายเหตุ</label>
+                    <label className="form-label small fw-bold mb-1">
+                      คำแนะนำ/หมายเหตุ <span className="text-muted fw-normal">(care_text &amp; advice7_note)</span>
+                    </label>
+                    <div className="d-flex flex-wrap gap-1 mb-1">
+                      {DENTAL_CARE_TEXT_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => appendCarePreset(preset)}
+                          className="btn btn-sm btn-light border text-dark py-0 px-2"
+                          style={{ borderRadius: 999, fontSize: '.72rem', minHeight: 28 }}
+                        >
+                          + {preset}
+                        </button>
+                      ))}
+                    </div>
                     <textarea
                       rows={2}
                       className="form-control form-control-sm"
