@@ -536,6 +536,18 @@ export default function DentalScreeningPage() {
                     ? `อ่านบัตรจากจุดกลาง (${cardSource.stationLabel || cardSource.stationId})`
                     : 'อ่านบัตรประชาชนเพื่อเปิดผังฟัน'}
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-outline-secondary btn-sm w-100 mt-2 fw-semibold"
+                  style={{ minHeight: 38, borderRadius: 10 }}
+                  disabled={readingCard}
+                  onClick={() => {
+                    setHosxpLookupCid(String(query || '').replace(/\D/g, '').slice(0, 13));
+                    setHosxpLookupOpen(true);
+                  }}
+                >
+                  🔎 ดึงรายชื่อจาก HOSxP
+                </button>
                 {cardMessage && (
                   <p className="small text-primary mb-0 mt-1 fw-semibold" role="status">
                     {cardMessage}

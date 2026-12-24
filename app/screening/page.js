@@ -531,6 +531,33 @@ export default function ScreeningPage() {
                         ? `อ่านบัตรจากจุดกลาง (${cardSource.stationLabel || cardSource.stationId}) — คัดกรองปี 2570`
                         : 'อ่านบัตรประชาชนเพื่อค้นหา (คัดกรองปี 2570)'}
                     </button>
+                    {['staff', 'admin'].includes(user.role) && (
+                      <div className="d-flex flex-wrap gap-2 mt-2">
+                        <button
+                          type="button"
+                          className="btn btn-outline-primary btn-sm flex-fill fw-semibold"
+                          style={{ minHeight: 38 }}
+                          disabled={readingCard || saving}
+                          onClick={() => {
+                            setHosxpLookupCid(String(annualQuery || '').replace(/\D/g, '').slice(0, 13));
+                            setHosxpLookupOpen(true);
+                          }}
+                        >
+                          <i className="fa-solid fa-cloud-arrow-down me-1" aria-hidden="true" />
+                          ดึงรายชื่อจาก HOSxP
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline-success btn-sm flex-fill fw-semibold"
+                          style={{ minHeight: 38 }}
+                          disabled={readingCard || saving}
+                          onClick={() => setRegisterOpen(true)}
+                        >
+                          <i className="fa-solid fa-user-plus me-1" aria-hidden="true" />
+                          เพิ่มบุคคลใหม่
+                        </button>
+                      </div>
+                    )}
                     {cardMessage && <p className="small mt-2 mb-0 text-primary">{cardMessage}</p>}
                   </div>
                 )}
@@ -872,6 +899,21 @@ export default function ScreeningPage() {
                   {loadingCandidates && <div className="text-center py-3" role="status"><span className="spinner-border text-primary"/> กำลังโหลดรายชื่อ...</div>}
                   {loadError && <div className="alert alert-danger" role="alert">{loadError} <button className="btn btn-outline-danger ms-2" onClick={()=>setRetry(n=>n+1)}>ลองใหม่</button></div>}
                   {!loadingCandidates && !loadError && <p role="status" aria-live="polite" className="small text-muted">{searching?'กำลังค้นหา...':!search.ready?search.message:stats?.total?`พบ ${stats.total.toLocaleString('th-TH')} คน • หน้า ${page} / ${Math.ceil(stats.total/20)}`:stats?.nonTarget?`พบรายชื่อในฐาน ${stats.nonTarget.toLocaleString('th-TH')} คน แต่ไม่ใช่กลุ่มเป้าหมายของ${KPI_INFO[currentKPI].name} ตามเกณฑ์อายุ เพศ และสถานะทะเบียนที่ระบบกำหนด`:'ไม่พบรายชื่อในข้อมูลที่บัญชีนี้เข้าถึง กรุณาตรวจคำค้นหรือให้เจ้าหน้าที่ตรวจทะเบียน'}</p>}
+                  {!loadingCandidates && !loadError && !searching && search.ready && !stats?.total && !stats?.nonTarget && ['staff','admin'].includes(user.role) && (
+                    <div className="alert alert-warning py-2 px-3 small d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+                      <span>หากผู้รับบริการมีชื่อในฐาน HOSxP แต่ยังไม่มีในเว็บ สามารถดึงเข้ามาได้ทันที</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary fw-semibold"
+                        onClick={() => {
+                          setHosxpLookupCid(String(searchTerm || '').replace(/\D/g, '').slice(0, 13));
+                          setHosxpLookupOpen(true);
+                        }}
+                      >
+                        🔎 ค้นหาและดึงจาก HOSxP ทันที
+                      </button>
+                    </div>
+                  )}
                   {!loadingCandidates && !loadError && !searching && filtered.length > 0 && (
                     <div className="row g-2">
                       {filtered.map((p) => {
