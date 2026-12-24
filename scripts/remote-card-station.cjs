@@ -410,6 +410,69 @@ function hashCid(cid) {
   return crypto.createHash('sha256').update(String(cid || '')).digest('hex');
 }
 
+function createSupabaseRpcClient(supabaseUrl, serviceKey, fetchImpl = fetch) {
+  const baseUrl = String(supabaseUrl || '').trim().replace(/\/+$/, '');
+  const key = String(serviceKey || '').trim();
+  const isJwt = key.split('.').length === 3;
+
+  return {
+    async rpc(name, args = {}) {
+      const url = `${baseUrl}/rest/v1/rpc/${encodeURIComponent(String(name || ''))}`;
+      const headers = {
+        apikey: key,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      if (isJwt) {
+        headers.Authorization = `Bearer ${key}`;
+      }
+      let res;
+      try {
+        res = await fetchImpl(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(args),
+          signal: AbortSignal.timeout(12000),
+        });
+      } catch (err) {
+        return {
+          data: null,
+          error: {
+            code: err?.name === 'TimeoutError' ? 'TIMEOUT' : 'NETWORK_ERROR',
+            message: 'RPC_NETWORK_ERROR',
+          },
+        };
+      }
+      if (res.status === 204) {
+        return { data: null, error: null };
+      }
+      const text = await res.text();
+      if (!res.ok) {
+        let code = `HTTP_${res.status}`;
+        let message = `HTTP_${res.status}`;
+        if (text) {
+          try {
+            const parsedErr = JSON.parse(text);
+            if (parsedErr?.code) code = String(parsedErr.code);
+            if (parsedErr?.message) message = String(parsedErr.message);
+          } catch {
+            // keep status-based message without leaking raw body
+          }
+        }
+        return { data: null, error: { code, message } };
+      }
+      if (!text || !text.trim()) {
+        return { data: null, error: null };
+      }
+      try {
+        return { data: JSON.parse(text), error: null };
+      } catch {
+        return { data: null, error: { code: 'INVALID_JSON', message: 'RPC_INVALID_JSON' } };
+      }
+    },
+  };
+}
+
 async function rpcCall(client, name, args) {
   const { data, error } = await client.rpc(name, args);
   if (error) {
@@ -599,7 +662,6 @@ function parseCliArgs(argv) {
 }
 
 async function main() {
-  const { createClient } = require('@supabase/supabase-js');
   const envFile = path.resolve(__dirname, '../.env.sync');
   const fileCfg = readEnvFile(envFile);
   const stationJsonPath = path.resolve(__dirname, '../lan-runtime/card-station.json');
@@ -626,9 +688,7 @@ async function main() {
     autoPush: cli.autoPush !== undefined ? cli.autoPush : savedCfg.autoPush !== undefined ? Boolean(savedCfg.autoPush) : fileCfg.REMOTE_CARD_AUTO_PUSH !== 'false',
   });
 
-  const client = createClient(cfg.supabaseUrl, cfg.serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const client = createSupabaseRpcClient(cfg.supabaseUrl, cfg.serviceKey);
 
   console.log(
     `[card-station] starting id=${cfg.stationId} label="${cfg.label}" agent=${cfg.agentUrl} ttl=${cfg.ttlSeconds}s autoPush=${cfg.autoPush}`
@@ -664,9 +724,11 @@ if (require.main === module) {
 }
 
 module.exports = {
+  DEFAULT_AGENT_URL,
   DEFAULT_NHSO_AGENT_URL,
   readEnvFile,
   validateStationConfig,
+  createSupabaseRpcClient,
   parseEformCardData,
   parseNhsoCardData,
   probeNhsoReader,

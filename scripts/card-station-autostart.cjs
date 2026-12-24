@@ -40,6 +40,17 @@ function generateStartupVbs({ projectRoot, nodeExe, launcherPath }) {
   return `${lines.join('\r\n')}\r\n`;
 }
 
+function writeVbsFile(filePath, content) {
+  const text = String(content || '');
+  if (/[^\x00-\x7F]/.test(text)) {
+    const bom = Buffer.from([0xff, 0xfe]);
+    const body = Buffer.from(text, 'utf16le');
+    fs.writeFileSync(filePath, Buffer.concat([bom, body]));
+  } else {
+    fs.writeFileSync(filePath, text, 'utf8');
+  }
+}
+
 function getDefaultStartupDir() {
   const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
   return path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
@@ -152,10 +163,10 @@ function installAutostart({
     launcherPath: paths.launcherPath,
   });
 
-  fs.writeFileSync(paths.vbsCopyPath, vbsContent, 'utf8');
+  writeVbsFile(paths.vbsCopyPath, vbsContent);
   fs.mkdirSync(startupDir, { recursive: true });
   const startupVbsPath = path.join(startupDir, STARTUP_FILE_NAME);
-  fs.writeFileSync(startupVbsPath, vbsContent, 'utf8');
+  writeVbsFile(startupVbsPath, vbsContent);
 
   let started = null;
   if (startNow) {
@@ -354,8 +365,12 @@ if (require.main === module) {
 module.exports = {
   STARTUP_FILE_NAME,
   generateStartupVbs,
+  writeVbsFile,
   getDefaultStartupDir,
   installAutostart,
   uninstallAutostart,
   getAutostartStatus,
+  runtimePaths,
+  stopRunningInstance,
+  startHiddenLauncher,
 };

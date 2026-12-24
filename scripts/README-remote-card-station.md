@@ -10,7 +10,7 @@
 
 2. **เตรียมเครื่อง PC/โน้ตบุ๊กที่จุดลงทะเบียน**
    - เสียบเครื่องอ่านบัตรประชาชน USB **เพียง 1 เครื่อง**
-   - เปิดโปรแกรม **E-Form Agent** (`http://127.0.0.1:8444`) ทิ้งไว้
+   - เปิดโปรแกรม **NHSO SmartCard Agent** (`http://127.0.0.1:8189`) หรือ **E-Form Agent** (`http://127.0.0.1:8444`) อย่างใดอย่างหนึ่งทิ้งไว้ (ตัวเชื่อมรองรับทั้ง 2 โปรแกรมอัตโนมัติ)
    - ตรวจสอบว่าไฟล์ `.env.sync` ในโฟลเดอร์โปรเจกต์มี `SUPABASE_URL` (https) และ `SUPABASE_SERVICE_ROLE_KEY` อยู่แล้ว
 
 3. **เปิดโปรแกรมตัวเชื่อมจุดอ่านบัตร** (เลือกแบบใดแบบหนึ่ง — **ไม่ต้องแก้ PowerShell ExecutionPolicy**):
@@ -42,4 +42,19 @@
 - ข้อมูลส่งผ่าน HTTPS + API ของระบบ (ตรวจสอบ session และสิทธิ์ `staff`/`admin`)
 - ตาราง `remote_card_stations` และ `remote_card_requests` เปิด RLS และเข้าถึงได้เฉพาะ `service_role`
 - รายการจุดอ่าน (`GET ?action=stations`) ไม่ส่งเลขบัตรหรือชื่อ-สกุลผู้ป่วย
-- ตัวเชื่อมบน PC เชื่อมต่อเฉพาะ `http://127.0.0.1:8444` (loopback) และ **ไม่พิมพ์เลขบัตร/ชื่อผู้ป่วยลงหน้าจอ log**
+- ตัวเชื่อมบน PC เชื่อมต่อเฉพาะ `http://127.0.0.1:8444` / `http://127.0.0.1:8189` (loopback) และ **ไม่พิมพ์เลขบัตร/ชื่อผู้ป่วยลงหน้าจอ log**
+
+## ชุดไฟล์พกพา (Portable ZIP สำหรับแฟลชไดรฟ์ / เพิ่มเครื่องใหม่)
+
+สร้างชุดติดตั้งแบบไม่ต้องก๊อปทั้งโปรเจกต์ ไม่ต้อง `npm install` และมี `runtime/node.exe` ติดมาในตัว:
+
+```powershell
+node scripts/build-portable-card-station.cjs
+```
+
+จะได้ไฟล์ `lan-runtime/portable-card-station/Nonsawang-CardStation-Portable.zip` (ตัดรหัสผ่าน HOSxP และตัวแปรอื่นที่ไม่เกี่ยวข้องออก เหลือเฉพาะ `SUPABASE_URL` กับ `SUPABASE_SERVICE_ROLE_KEY`)
+
+วิธีใช้บนเครื่องใหม่:
+1. แตกไฟล์ ZIP ไปไว้ที่ `C:\NonsawangCardStation`
+2. ดับเบิลคลิก `1-Install-CardStation.cmd` แล้วกรอกรหัสจุด (เช่น `desk-2`) และชื่อจุด (เช่น `จุดลงทะเบียน 2`)
+3. ตรวจสถานะได้ด้วย `2-Check-Status.cmd`, รีสตาร์ทด้วย `3-Restart-CardStation.cmd`, และถอนด้วย `4-Uninstall-CardStation.cmd`

@@ -5,7 +5,12 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { readEnvFile, validateStationConfig, stationPass } = require('./remote-card-station.cjs');
+const {
+  readEnvFile,
+  validateStationConfig,
+  createSupabaseRpcClient,
+  stationPass,
+} = require('./remote-card-station.cjs');
 
 const MAX_LOG_BYTES = 1048576; // 1 MB
 
@@ -121,10 +126,7 @@ async function main() {
     autoPush: stationOpt.autoPush,
   });
 
-  const { createClient } = require('@supabase/supabase-js');
-  const client = createClient(cfg.supabaseUrl, cfg.serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const client = createSupabaseRpcClient(cfg.supabaseUrl, cfg.serviceKey);
 
   logger.log(
     `started pid=${process.pid} id=${cfg.stationId} label="${cfg.label}" ttl=${cfg.ttlSeconds}s autoPush=${cfg.autoPush}`
