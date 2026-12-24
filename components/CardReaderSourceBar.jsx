@@ -299,7 +299,7 @@ export default function CardReaderSourceBar({
           value={currentSource.mode === 'remote' && currentSource.stationId ? currentSource.stationId : 'local'}
           onChange={handleSelectChange}
         >
-          <option value="local">💻 เครื่องนี้ (E-Form Agent บน PC)</option>
+          <option value="local">💻 เครื่องนี้ (E-Form / NHSO Agent บน PC)</option>
           {stations.map((s) => (
             <option key={s.id} value={s.id}>
               📡 {s.label} — {s.online ? (s.readerReady ? '🟢 ออนไลน์ • พร้อมอ่าน' : '🟡 ออนไลน์ • รอเสียบเครื่องอ่าน') : '⚪ ออฟไลน์'}

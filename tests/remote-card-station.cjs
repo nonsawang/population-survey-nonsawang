@@ -350,6 +350,147 @@ const INVALID_CID = VALID_CID_1.slice(0, 12) + String((Number(VALID_CID_1[12]) +
   assert.ok(!combinedLogs.includes(VALID_CID_1), 'logs must not leak CID 1');
   assert.ok(!combinedLogs.includes(VALID_CID_2), 'logs must not leak CID 2');
 
+  // 3b. NHSO SmartCard Agent (127.0.0.1:8189) fallback & sticky backend tests
+  assert.throws(
+    () =>
+      worker.validateStationConfig({
+        supabaseUrl: 'https://example.supabase.co',
+        serviceKey: fakeServiceKey,
+        stationId: 'desk-1',
+        agentUrl: 'http://127.0.0.1:8444',
+        nhsoAgentUrl: 'http://192.168.1.99:8189',
+      }),
+    /NHSO_AGENT_URL_MUST_BE_LOOPBACK/
+  );
+  const nhsoDisabledCfg = worker.validateStationConfig({
+    supabaseUrl: 'https://example.supabase.co',
+    serviceKey: fakeServiceKey,
+    stationId: 'desk-1',
+    nhsoAgentUrl: 'none',
+  });
+  assert.equal(nhsoDisabledCfg.nhsoAgentUrl, '');
+
+  const parsedNhsoThai = worker.parseNhsoCardData({
+    pid: VALID_CID_1,
+    titleName: 'นาย',
+    fname: 'ทดสอบ',
+    lname: 'เอ็นเอชเอสโอ',
+    birthDate: '25360405',
+  });
+  assert.equal(parsedNhsoThai.ok, true);
+  assert.equal(parsedNhsoThai.card.title, 'นาย');
+  assert.equal(parsedNhsoThai.card.birth_year, '2536');
+
+  const parsedNhsoCode = worker.parseNhsoCardData({
+    pid: VALID_CID_2,
+    titleName: '003',
+    fname: 'สมชาย',
+    lname: 'ใจดี',
+    birthDate: '25300512',
+  });
+  assert.equal(parsedNhsoCode.ok, true);
+  assert.equal(parsedNhsoCode.card.title, 'นาย');
+  assert.equal(worker.parseNhsoCardData({ titleName: '003' }).code, 'NO_CARD_OR_READ_FAILED');
+  assert.equal(worker.parseNhsoCardData({ pid: INVALID_CID, fname: 'X' }).code, 'INVALID_CID');
+
+  const nhsoLogs = [];
+  const nhsoLogger = { log: (m) => nhsoLogs.push(String(m)) };
+  const nhsoCalls = [];
+  const fetchUrls = [];
+  let nhsoPresent = true;
+  let nhsoJob = { id: '55555555-5555-4555-8555-555555555555', station_id: 'desk-1' };
+  let nhsoSeq = 0;
+
+  const nhsoFakeClient = {
+    async rpc(name, args) {
+      nhsoCalls.push({ name, args });
+      if (name === 'remote_card_claim') {
+        const j = nhsoJob;
+        nhsoJob = null;
+        return { data: j, error: null };
+      }
+      if (name === 'remote_card_push_latest') {
+        if (args.p_card_data) nhsoSeq += 1;
+        return { data: nhsoSeq, error: null };
+      }
+      return { data: null, error: null };
+    },
+  };
+  const nhsoFakeFetch = async (url) => {
+    fetchUrls.push(String(url));
+    if (url.includes(':8444/getChannelList')) {
+      return { ok: false, status: 500, async json() { return { status: 500 }; } };
+    }
+    if (url.includes(':8189/api/smartcard/terminals')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() { return [{ terminalName: 'Feitian SCR301 0', isPresent: nhsoPresent }]; },
+      };
+    }
+    if (url.includes(':8189/api/smartcard/read-card-only')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            pid: VALID_CID_1,
+            titleName: '003',
+            fname: 'ทดสอบ',
+            lname: 'สำรอง',
+            birthDate: '25360405',
+          };
+        },
+      };
+    }
+    throw new Error(`UNEXPECTED_URL:${url}`);
+  };
+
+  const nhsoState = {};
+  const n1 = await worker.stationPass({
+    client: nhsoFakeClient,
+    stationId: 'desk-1',
+    label: 'จุด 1',
+    agentUrl: 'http://127.0.0.1:8444',
+    nhsoAgentUrl: 'http://127.0.0.1:8189',
+    ttlSeconds: 90,
+    autoPush: true,
+    state: nhsoState,
+    fetchImpl: nhsoFakeFetch,
+    nowMs: 1000,
+    logger: nhsoLogger,
+  });
+  assert.equal(n1.readerReady, true);
+  assert.equal(n1.backend, 'nhso');
+  assert.equal(n1.readerName, 'Feitian SCR301 0');
+  assert.equal(n1.finishedState, 'ready');
+  assert.equal(nhsoState.preferredBackend, 'nhso');
+  const hb1 = nhsoCalls.find((c) => c.name === 'remote_card_station_heartbeat');
+  assert.equal(hb1.args.p_reader_ready, true);
+  assert.equal(hb1.args.p_reader_name, 'Feitian SCR301 0');
+
+  // Next pass with preferredBackend='nhso' must skip 8444 completely, and isPresent=false clears without read-card-only
+  fetchUrls.length = 0;
+  nhsoPresent = false;
+  const n2 = await worker.stationPass({
+    client: nhsoFakeClient,
+    stationId: 'desk-1',
+    label: 'จุด 1',
+    agentUrl: 'http://127.0.0.1:8444',
+    nhsoAgentUrl: 'http://127.0.0.1:8189',
+    ttlSeconds: 90,
+    autoPush: true,
+    state: nhsoState,
+    fetchImpl: nhsoFakeFetch,
+    nowMs: 3000,
+    logger: nhsoLogger,
+  });
+  assert.equal(n2.readerReady, true);
+  assert.equal(n2.autoCleared, true);
+  assert.ok(!fetchUrls.some((u) => u.includes(':8444')), 'sticky nhso backend must skip 8444');
+  assert.ok(!fetchUrls.some((u) => u.includes('read-card-only')), 'isPresent=false must not call read-card-only');
+  assert.ok(!nhsoLogs.join('\n').includes(VALID_CID_1), 'NHSO logs must not leak CID');
+
   // 4. Babel JSX/JS parse checks
   for (const rel of [
     'lib/remote-card-station.mjs',

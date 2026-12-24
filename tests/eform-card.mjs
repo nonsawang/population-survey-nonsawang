@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cardForm } from '../lib/eform-card.mjs';
+import { cardForm, nhsoCardForm } from '../lib/eform-card.mjs';
 const sample = {rsCode:'Y',pid:'1234567890123',titleTh:'นาย',firstnameTh:'ทดสอบ',lastnameTh:'ระบบ',birthDate:'25430229'};
 assert.equal(cardForm(sample).birth_year,'2543');
 assert.equal(cardForm(sample).birth_day,'29');
@@ -14,3 +14,13 @@ console.log('E-Form mapping checks passed');
 for (const rsCode of ['N', undefined, 'unexpected']) {
   assert.throws(() => cardForm({...sample, rsCode}), /ยังไม่ได้ค้นหารายชื่อในฐาน/);
 }
+
+const nhsoSample = {pid:'1234567890123',titleName:'นาย',fname:'ทดสอบ',lname:'ระบบ',birthDate:'25430229'};
+assert.equal(nhsoCardForm(nhsoSample).title, 'นาย');
+assert.equal(nhsoCardForm(nhsoSample).birth_year, '2543');
+assert.equal(nhsoCardForm(nhsoSample).birth_day, '29');
+assert.equal(nhsoCardForm({...nhsoSample, titleName:'003'}).title, 'นาย');
+assert.equal(nhsoCardForm({...nhsoSample, birthDate:'25420229'}).birth_day, '');
+assert.throws(() => nhsoCardForm({...nhsoSample, pid:''}));
+assert.throws(() => nhsoCardForm({...nhsoSample, pid:'12345'}));
+console.log('NHSO mapping checks passed');

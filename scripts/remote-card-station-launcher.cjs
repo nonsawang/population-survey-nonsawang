@@ -115,6 +115,7 @@ async function main() {
     stationId: stationOpt.stationId,
     label: stationOpt.label,
     agentUrl: stationOpt.agentUrl,
+    nhsoAgentUrl: stationOpt.nhsoAgentUrl ?? process.env.NHSO_AGENT_URL ?? fileCfg.NHSO_AGENT_URL,
     ttlSeconds: stationOpt.ttlSeconds,
     pollMs: stationOpt.pollMs,
     autoPush: stationOpt.autoPush,
@@ -156,6 +157,7 @@ async function main() {
         stationId: cfg.stationId,
         label: cfg.label,
         agentUrl: cfg.agentUrl,
+        nhsoAgentUrl: cfg.nhsoAgentUrl,
         ttlSeconds: cfg.ttlSeconds,
         autoPush: cfg.autoPush,
         state,
@@ -166,8 +168,8 @@ async function main() {
         lastLoggedReaderReady = report.readerReady;
         logger.log(
           report.readerReady
-            ? `[card-station:${cfg.stationId}] reader ready`
-            : `[card-station:${cfg.stationId}] waiting for E-Form Agent / card reader`
+            ? `[card-station:${cfg.stationId}] reader ready (${report.backend || 'eform'}: ${report.readerName || 'unknown'})`
+            : `[card-station:${cfg.stationId}] waiting for E-Form / NHSO Agent or card reader`
         );
       }
     } catch (err) {
