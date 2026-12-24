@@ -96,6 +96,14 @@ const VALID_CID = makeValidCid('145990000012');
     person_screen_result_id: 70,
   };
   let txState = 'idle';
+  const dttmCatalog = {
+    '000167': { code: '000167', icd9cm: '', icd10: '', icode: '3003014', opd_price1: 50, item_price: 50, item_income: '13' },
+    '000160': { code: '000160', icd9cm: '', icd10: '', icode: '3003007', opd_price1: 50, item_price: 50, item_income: '13' },
+    '000051': { code: '000051', icd9cm: '9999', icd10: 'Z298', icode: '3003000', opd_price1: 50, item_price: 50, item_income: '13' },
+    '000170': { code: '000170', icd9cm: '', icd10: '', icode: '3003017', opd_price1: 50, item_price: 50, item_income: '13' },
+    '000179': { code: '000179', icd9cm: '', icd10: '', icode: '3003026', opd_price1: 100, item_price: 100, item_income: '13' },
+  };
+  let sameDayVisits = [];
   const mockDb = {
     async beginTransaction() { txState = 'tx'; },
     async commit() { txState = 'committed'; },
@@ -125,6 +133,9 @@ const VALID_CID = makeValidCid('145990000012');
           fname: 'สมชาย',
           lname: 'ทดสอบ',
           birthdate: '2014-12-21',
+          pttype_hospmain: '10708',
+          pttype_hospsub: '05080',
+          pttype_no: 'T123456',
         }]];
       }
       if (s.startsWith('SELECT hn,death,fname')) {
@@ -137,6 +148,10 @@ const VALID_CID = makeValidCid('145990000012');
           pttype: '89',
           sex: '1',
           cid: VALID_CID,
+          chwpart: '45',
+          amppart: '01',
+          tmbpart: '03',
+          moopart: '14',
         }]];
       }
       if (s.startsWith('SELECT vn FROM ovst WHERE vn=')) {
@@ -146,12 +161,16 @@ const VALID_CID = makeValidCid('145990000012');
         deleted.push({ table: 'dental_care', id: params[0], vn: params[1] });
         return [{}];
       }
+      if (s.startsWith('DELETE FROM dt_list WHERE vn=')) {
+        deleted.push({ table: 'dt_list', vn: params[0] });
+        return [{}];
+      }
       if (s.startsWith('DELETE FROM survey_dental_import_ledger WHERE ledger_key=')) {
         deleted.push({ table: 'survey_dental_import_ledger', ledger_key: params[0] });
         ledgerRows = ledgerRows.filter((r) => r.ledger_key !== params[0]);
         return [{}];
       }
-      if (s.startsWith('SELECT vn,main_dep,spclty FROM ovst')) return [[]];
+      if (s.startsWith('SELECT vn,main_dep,cur_dep,spclty FROM ovst')) return [sameDayVisits];
       if (s.startsWith('SELECT TIMESTAMPDIFF')) return [[{ y: 12, m: 0, d: 0 }]];
       if (s.startsWith('SELECT pttype,pcode,paidst')) return [[{ pttype: '89', pcode: 'UC', paidst: '02', isuse: 'Y' }]];
       if (s.startsWith('SELECT count(*) n FROM ovst')) return [[{ n: 0 }]];
@@ -160,7 +179,16 @@ const VALID_CID = makeValidCid('145990000012');
       if (s.startsWith('SELECT icd10 FROM ovstdiag')) return [[{ icd10: 'Z012' }]];
       if (s.startsWith('SELECT dental_care_id FROM dental_care')) return [[]];
       if (s.startsWith('SELECT tmcode FROM dtmain')) return [[]];
-      if (s.startsWith('SELECT code, icd9cm, icd10 FROM dttm')) return [[{ code: params[0], icd9cm: '2330011', icd10: '' }]];
+      if (s.startsWith('SELECT d.code, d.icd9cm, d.icd10, d.icode')) {
+        return [dttmCatalog[params[0]] ? [dttmCatalog[params[0]]] : []];
+      }
+      if (s.startsWith('SELECT icode, price, income, istatus FROM nondrugitems')) {
+        if (params[0] === '3000976') {
+          return [[{ icode: '3000976', price: 100, income: '12', istatus: 'Y' }]];
+        }
+        return [[]];
+      }
+      if (s.startsWith('SELECT vn FROM dt_list WHERE vn=')) return [[]];
       if (s.startsWith('SELECT pp_special_type_id FROM pp_special WHERE vn=')) return [[]];
       if (s.startsWith('SELECT pp_special_type_id FROM pp_special_type')) return [[{ pp_special_type_id: 95 }]];
       if (s.startsWith('SELECT person_screen_head_id FROM person_screen_head')) return [[]];
@@ -221,6 +249,8 @@ const VALID_CID = makeValidCid('145990000012');
     'visit_pttype',
     'dental_care',
     'dtmain',
+    'opitemrece',
+    'dt_list',
     'pp_special',
     'person_screen_head',
     'person_screen_result',
@@ -228,6 +258,71 @@ const VALID_CID = makeValidCid('145990000012');
   ]) {
     assert.ok(tablesWritten.has(t), `expected write to ${t}`);
   }
+
+  // Exact HN 0006140 (VN 691224135751) reference test:
+  // Non-dental same-day visit (spclty '15') must NOT be attached; fluoride 000179 adds K020 diagtype='4';
+  // dtmain + opitemrece + OPD fee 3000976 -> vn_stat inc11=250, inc14=100, income=350, uc_money=350.
+  const refInsertedStart = inserted.length;
+  sameDayVisits = [{ vn: '691224132623', main_dep: '048', cur_dep: '048', spclty: '15' }];
+  const refRes = await writeDentalVisit(mockDb, {
+    person: samplePerson,
+    record: {
+      screen_date: '2026-12-24',
+      dental_care_type_id: 4,
+      service_place_type_id: 2,
+      dtmain_codes: ['000167', '000051', '000170', '000179'],
+      icd10_codes: ['Z012'],
+      pp_special_codes: ['1B1260'],
+      gum_sextants: { '1': 9, '2': 9, '3': 9, '4': 9, '5': 9, '6': 9 },
+      summary: { pteeth: 27, gumResult: 9, needFluoride: 'Y' },
+    },
+    now: () => new Date('2026-12-24T06:57:51Z'),
+    cfg,
+  });
+  sameDayVisits = [];
+  assert.equal(refRes.visitMode, 'new_visit');
+  assert.notEqual(refRes.hosxpVn, '691224132623');
+  assert.equal(refRes.dtmainCount, 4);
+  assert.equal(refRes.opitemreceCount, 5);
+  assert.equal(refRes.totalFee, 350);
+
+  const refRows = inserted.slice(refInsertedStart);
+  const refOvst = refRows.find((x) => x.table === 'ovst').row;
+  assert.equal(refOvst.hospmain, '10708');
+  assert.equal(refOvst.hospsub, '05080');
+  assert.equal(refOvst.pttypeno, 'T123456');
+  assert.equal(refOvst.staff, cfg.mapping.staff);
+
+  const refScreen = refRows.find((x) => x.table === 'opdscreen').row;
+  assert.equal(refScreen.cc, 'ออกหน่วยตรวจสุขภาพช่องปากในชุมชน');
+  assert.equal(refScreen.checkup, 'Y');
+  assert.equal(refScreen.advice3, 'Y');
+  assert.equal(refScreen.found_allergy, 'N');
+
+  const refDx = refRows.filter((x) => x.table === 'ovstdiag').map((x) => x.row);
+  assert.ok(refDx.some((d) => d.icd10 === 'K020' && d.diagtype === '4'));
+
+  const refDt = refRows.filter((x) => x.table === 'dtmain').map((x) => x.row);
+  const refOpi = refRows.filter((x) => x.table === 'opitemrece').map((x) => x.row);
+  const fluorDt = refDt.find((d) => d.tmcode === '000179');
+  assert.equal(fluorDt.ttcode, '01');
+  assert.equal(fluorDt.icd, 'K020');
+  assert.equal(fluorDt.icd9, '9654');
+  assert.equal(fluorDt.fee, 100);
+  assert.equal(fluorDt.report_update, 'Y');
+  assert.ok(refOpi.some((o) => o.hos_guid === fluorDt.opi_guid && o.icode === '3003026' && o.income === '13' && o.item_no === -1));
+  assert.ok(refOpi.some((o) => o.icode === '3000976' && o.income === '12' && o.unitprice === 100 && o.item_no === 1));
+
+  const refVnStat = refRows.find((x) => x.table === 'vn_stat').row;
+  assert.equal(refVnStat.inc11, 250);
+  assert.equal(refVnStat.inc14, 100);
+  assert.equal(refVnStat.income, 350);
+  assert.equal(refVnStat.uc_money, 350);
+  assert.equal(refVnStat.paid_money, 0);
+  assert.equal(refVnStat.main_pdx, 'Z01');
+  assert.equal(refVnStat.dx0, 'K020');
+  assert.equal(refVnStat.aid, '450103');
+  assert.equal(refVnStat.moopart, '14');
 
   // Idempotent replay
   const r2 = await writeDentalVisit(mockDb, {
@@ -262,6 +357,7 @@ const VALID_CID = makeValidCid('145990000012');
   assert.equal(r3.replayed, false);
   assert.notEqual(r3.hosxpVn, r1.hosxpVn);
   assert.ok(deleted.some((d) => d.table === 'dental_care' && d.vn === r1.hosxpVn));
+  assert.ok(deleted.some((d) => d.table === 'dt_list' && d.vn === r1.hosxpVn));
   assert.ok(deleted.some((d) => d.table === 'survey_dental_import_ledger'));
 
   // 5. Auto reconciler respects held set & limit

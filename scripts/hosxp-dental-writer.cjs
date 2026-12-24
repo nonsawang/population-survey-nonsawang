@@ -189,14 +189,14 @@ async function targetCheck(db, { person, record, today = null, cfg = resolveConf
   if (!isValidPastOrTodayDate(screenDate, today)) return { status: 'INVALID_SCREEN_DATE' };
 
   const [persons] = await db.execute(
-    'SELECT person_id,patient_hn,death,person_discharge_id,fname,lname,birthdate FROM person WHERE cid=? LIMIT 2',
+    'SELECT person_id,patient_hn,death,person_discharge_id,fname,lname,birthdate,pttype_hospmain,pttype_hospsub,pttype_no FROM person WHERE cid=? LIMIT 2',
     [cid]
   );
   if (persons.length !== 1) {
     return { status: persons.length ? 'DUPLICATE_PERSON_CID' : 'PERSON_NOT_FOUND' };
   }
   const [patients] = await db.execute(
-    'SELECT hn,death,fname,lname,birthday,pttype,sex,cid FROM patient WHERE cid=? LIMIT 2',
+    'SELECT hn,death,fname,lname,birthday,pttype,sex,cid,chwpart,amppart,tmbpart,moopart FROM patient WHERE cid=? LIMIT 2',
     [cid]
   );
   if (patients.length !== 1) {
@@ -231,19 +231,33 @@ async function targetCheck(db, { person, record, today = null, cfg = resolveConf
   }
 
   const [sameDay] = await db.execute(
-    'SELECT vn,main_dep,spclty FROM ovst WHERE hn=? AND vstdate=? ORDER BY vsttime DESC LIMIT 1',
+    'SELECT vn,main_dep,cur_dep,spclty FROM ovst WHERE hn=? AND vstdate=? ORDER BY vsttime DESC',
     [patient.hn, screenDate]
   );
   let visitMode = 'new_visit';
   let attachVn = null;
-  if (sameDay.length > 0 && cfg.mapping.existingVisitPolicy === 'attach_same_day') {
-    visitMode = 'attach_same_day';
-    attachVn = sameDay[0].vn;
+  if (sameDay.length > 0) {
+    if (cfg.mapping.existingVisitPolicy === 'attach_same_day') {
+      visitMode = 'attach_same_day';
+      attachVn = sameDay[0].vn;
+    } else if (cfg.mapping.existingVisitPolicy === 'attach_same_day_dental') {
+      const dentalVisit = sameDay.find(
+        (r) =>
+          String(r.spclty || '').trim() === cfg.mapping.specialty ||
+          String(r.cur_dep || '').trim() === cfg.mapping.department ||
+          String(r.main_dep || '').trim() === cfg.mapping.department
+      );
+      if (dentalVisit) {
+        visitMode = 'attach_same_day';
+        attachVn = dentalVisit.vn;
+      }
+    }
   }
 
   return {
     status: 'READY_TO_IMPORT',
     hosxpPersonId: target.person_id,
+    hosxpPerson: target,
     hn: patient.hn,
     patient,
     visitMode,
@@ -280,13 +294,14 @@ async function writeDentalAttempt(
     if (old.length > 0) {
       const [liveOvst] = await db.execute('SELECT vn FROM ovst WHERE vn=? LIMIT 1', [old[0].vn]);
       if (liveOvst.length === 0) {
-        // Visit was deleted in HOSxP — clean orphaned dental_care and stale ledger row, then re-import cleanly.
+        // Visit was deleted in HOSxP — clean orphaned dental_care, dt_list, and stale ledger row, then re-import cleanly.
         if (old[0].dental_care_id) {
           await db.execute('DELETE FROM dental_care WHERE dental_care_id=? AND vn=?', [
             old[0].dental_care_id,
             old[0].vn,
           ]);
         }
+        await db.execute('DELETE FROM dt_list WHERE vn=?', [old[0].vn]);
         await db.execute('DELETE FROM survey_dental_import_ledger WHERE ledger_key=?', [ledgerKey]);
       } else {
         if (old[0].payload_hash !== hash || old[0].policy_version !== cfg.policyVersion) {
@@ -337,9 +352,15 @@ async function writeDentalAttempt(
     );
     if (Number(age.y) < 0) fail('INVALID_BIRTH_DATE');
 
+    const right = await resolvePttype(db, check.patient.pttype, cfg);
+    const nowDatetime = `${screenDate} ${at.time}`;
+    const ccText =
+      Number(record?.service_place_type_id) === 2
+        ? cfg.mapping.chiefComplaintOutreach || cfg.mapping.chiefComplaint
+        : cfg.mapping.chiefComplaint;
+
     let vn;
     if (check.visitMode === 'new_visit') {
-      const right = await resolvePttype(db, check.patient.pttype, cfg);
       vn = vnFor(screenDate, at.time);
       const [[exists]] = await db.execute('SELECT count(*) n FROM ovst WHERE vn=?', [vn]);
       if (Number(exists.n)) fail('VN_COLLISION_RETRY');
@@ -352,7 +373,10 @@ async function writeDentalAttempt(
         ...common,
         hos_guid: guid(),
         doctor: cfg.mapping.doctor,
+        hospmain: check.hosxpPerson?.pttype_hospmain || null,
+        hospsub: check.hosxpPerson?.pttype_hospsub || null,
         pttype: right.pttype,
+        pttypeno: check.hosxpPerson?.pttype_no || null,
         spclty: cfg.mapping.specialty,
         main_dep: cfg.mapping.department,
         cur_dep: cfg.mapping.department,
@@ -360,21 +384,27 @@ async function writeDentalAttempt(
         ovstost: '99',
         visit_type: 'I',
         pt_subtype: 1,
+        staff: cfg.mapping.staff,
       });
       await insert(db, 'ovst_seq', {
         vn,
         seq_id: seqNumber,
+        nhso_seq_id: seqNumber,
         hos_guid: guid(),
         pcu_person_id: Number(check.hosxpPersonId),
         register_depcode: cfg.mapping.department,
         promote_visit: 'N',
+        update_datetime: nowDatetime,
+        last_check_datetime: nowDatetime,
       });
       await insert(db, 'opdscreen', {
         ...common,
         hos_guid: guid(),
-        cc: cfg.mapping.chiefComplaint,
-        pe: cfg.mapping.chiefComplaint,
+        cc: ccText,
         screen_dep: cfg.mapping.department,
+        checkup: 'Y',
+        advice3: 'Y',
+        found_allergy: 'N',
       });
       await insert(db, 'ovstdiag', {
         ...common,
@@ -383,28 +413,6 @@ async function writeDentalAttempt(
         icd10: cfg.mapping.diagnosis,
         diagtype: '1',
         doctor: cfg.mapping.doctor,
-      });
-      await insert(db, 'vn_stat', {
-        vn,
-        hn: check.hn,
-        vstdate: screenDate,
-        hos_guid: guid(),
-        pdx: cfg.mapping.diagnosis,
-        dx_doctor: cfg.mapping.doctor,
-        pttype: right.pttype,
-        pcode: right.pcode,
-        spclty: cfg.mapping.specialty,
-        sex: check.patient.sex,
-        age_y: age.y,
-        age_m: age.m,
-        age_d: age.d,
-        cid: check.patient.cid,
-        income: 0,
-        item_money: 0,
-        uc_money: 0,
-        inc_nondrug: 0,
-        paid_money: 0,
-        remain_money: 0,
       });
       await insert(db, 'visit_pttype', {
         vn,
@@ -416,11 +424,18 @@ async function writeDentalAttempt(
       vn = check.attachVn;
     }
 
-    // Add missing dental ICD-10 diagnoses as secondary diagtype='2'
+    // Add missing dental ICD-10 diagnoses as secondary diagtype='4' (matching HN 0006140 K020 diagtype='4')
     const [existingDx] = await db.execute('SELECT icd10 FROM ovstdiag WHERE vn=?', [vn]);
-    const dxSet = new Set((existingDx || []).map((r) => String(r.icd10 || '').trim()));
-    for (const icd10 of record?.icd10_codes || []) {
-      const code = String(icd10 || '').trim();
+    const dxSet = new Set((existingDx || []).map((r) => String(r.icd10 || '').trim()).filter(Boolean));
+    const desiredDx = [...(record?.icd10_codes || [])].map((c) => String(c || '').trim()).filter(Boolean);
+    const hasFluoride = (record?.dtmain_codes || []).some(
+      (tm) => cfg.dttmBehavior?.[String(tm || '').trim()]?.icdMode === 'fluoride'
+    );
+    const hasK02 = [...dxSet, ...desiredDx].some((c) => c.startsWith('K02'));
+    if (hasFluoride && !hasK02) {
+      desiredDx.push('K020');
+    }
+    for (const code of desiredDx) {
       if (!code || dxSet.has(code)) continue;
       const diagId = await serial(db, 'ovst_diag_id');
       await insert(db, 'ovstdiag', {
@@ -431,7 +446,7 @@ async function writeDentalAttempt(
         ovst_diag_id: diagId,
         hos_guid: guid(),
         icd10: code,
-        diagtype: dxSet.size === 0 ? '1' : '2',
+        diagtype: dxSet.size === 0 ? '1' : '4',
         doctor: cfg.mapping.doctor,
       });
       dxSet.add(code);
@@ -485,7 +500,7 @@ async function writeDentalAttempt(
         dental_care_school_type_id: record?.school_type_id ? Number(record.school_type_id) : null,
         dental_care_school_class_type_id: record?.school_class_type_id ? Number(record.school_class_type_id) : null,
         doctor: cfg.mapping.doctor,
-        entry_datetime: `${screenDate} ${at.time}`,
+        entry_datetime: nowDatetime,
         care_text: record?.care_text || null,
         teeth_code: s.teethCodeSummary || null,
         treatment_plan: record?.treatment_plan || null,
@@ -496,18 +511,40 @@ async function writeDentalAttempt(
       });
     }
 
-    // 2. Write dtmain procedures (skip duplicates on same VN)
+    // 2. Write dtmain procedures + linked opitemrece fee items (matching HN 0006140 VN 691224135751)
     const [existingDt] = await db.execute('SELECT tmcode FROM dtmain WHERE vn=?', [vn]);
     const dtSet = new Set((existingDt || []).map((r) => String(r.tmcode || '').trim()));
     let dtmainCount = 0;
+    let opitemreceCount = 0;
+    let dentalTotal = 0;
+    let opdFeeTotal = 0;
+    let otherTotal = 0;
+
     for (const rawTm of record?.dtmain_codes || []) {
       const tmcode = String(rawTm || '').trim();
       if (!tmcode || dtSet.has(tmcode)) continue;
       const [tmInfo] = await db.execute(
-        'SELECT code, icd9cm, icd10 FROM dttm WHERE code=? LIMIT 1',
+        'SELECT d.code, d.icd9cm, d.icd10, d.icode, d.opd_price1, n.price AS item_price, n.income AS item_income FROM dttm d LEFT JOIN nondrugitems n ON d.icode=n.icode WHERE d.code=? LIMIT 1',
         [tmcode]
       );
       if (tmInfo.length !== 1) fail('DTTM_NOT_FOUND', tmcode);
+
+      const behavior = cfg.dttmBehavior?.[tmcode] || {
+        icd9: tmInfo[0].icd9cm || '8931',
+        icdMode: 'primary',
+        ttcode: '01',
+      };
+      const fee = Number(tmInfo[0].item_price ?? tmInfo[0].opd_price1 ?? 0) || 0;
+      let icd = cfg.mapping.diagnosis;
+      if (behavior.icdMode === 'fluoride') {
+        const k02List = [...dxSet].filter((c) => c.startsWith('K02'));
+        icd = k02List.includes('K020') ? 'K020' : k02List[0] || behavior.defaultIcd || 'K020';
+      }
+      const icd9 = behavior.icd9 || tmInfo[0].icd9cm || '8931';
+      const ttcode = behavior.ttcode || '01';
+      const itemCode = String(tmInfo[0].icode || '').trim();
+      const opiGuid = itemCode && fee > 0 ? guid() : null;
+
       const dtId = await serial(db, 'dtmain_id');
       await insert(db, 'dtmain', {
         dtmain_id: dtId,
@@ -516,21 +553,158 @@ async function writeDentalAttempt(
         vstdate: screenDate,
         vsttime: at.time,
         tmcode,
-        icd: tmInfo[0].icd10 || cfg.mapping.diagnosis,
-        icd9: tmInfo[0].icd9cm || null,
+        ttcode,
+        icd,
+        icd9,
         doctor: cfg.mapping.doctor,
         staff: cfg.mapping.staff,
-        fee: 0,
+        fee,
         qty_count: 1,
         depcode: cfg.mapping.department,
-        begin_time: `${screenDate} ${at.time}`,
-        end_time: `${screenDate} ${at.time}`,
-        update_datetime: `${screenDate} ${at.time}`,
+        begin_time: nowDatetime,
+        end_time: nowDatetime,
+        update_datetime: nowDatetime,
+        opi_guid: opiGuid,
+        report_update: 'Y',
         dtmain_guid: guid(),
         hos_guid: guid(),
       });
       dtSet.add(tmcode);
       dtmainCount += 1;
+
+      if (opiGuid) {
+        const incomeCode = String(tmInfo[0].item_income || '13').trim() || '13';
+        await insert(db, 'opitemrece', {
+          hos_guid: opiGuid,
+          vn,
+          hn: check.hn,
+          icode: itemCode,
+          qty: 1,
+          idr: 'N/A',
+          iperday: 0,
+          iperdose: 0,
+          unitprice: fee,
+          sum_price: fee,
+          cost: 0,
+          vstdate: screenDate,
+          vsttime: at.time,
+          rxdate: screenDate,
+          rxtime: at.time,
+          dep_code: cfg.mapping.department,
+          sub_type: '3',
+          pttype: right.pttype,
+          income: incomeCode,
+          staff: cfg.mapping.staff,
+          paidst: right.paidst || '02',
+          item_no: -1,
+          last_modified: nowDatetime,
+        });
+        if (incomeCode === '13') dentalTotal += fee;
+        else if (incomeCode === '12') opdFeeTotal += fee;
+        else otherTotal += fee;
+        opitemreceCount += 1;
+      }
+    }
+
+    // 2b. Standard OPD service fee (3000976 -> income 12 -> vn_stat.inc14) on new dental visits
+    if (
+      check.visitMode === 'new_visit' &&
+      cfg.mapping.includeOpdServiceFee !== false &&
+      cfg.mapping.opdServiceIcode
+    ) {
+      const [feeRows] = await db.execute(
+        'SELECT icode, price, income, istatus FROM nondrugitems WHERE icode=? LIMIT 1',
+        [cfg.mapping.opdServiceIcode]
+      );
+      const feeItem = feeRows?.[0];
+      const feePrice = Number(feeItem?.price || 0);
+      if (feeItem && String(feeItem.istatus || 'Y').toUpperCase() === 'Y' && feePrice > 0) {
+        const incomeCode = String(feeItem.income || '12').trim() || '12';
+        await insert(db, 'opitemrece', {
+          hos_guid: guid(),
+          vn,
+          hn: check.hn,
+          icode: feeItem.icode,
+          qty: 1,
+          unitprice: feePrice,
+          sum_price: feePrice,
+          cost: 0,
+          vstdate: screenDate,
+          vsttime: at.time,
+          rxdate: screenDate,
+          rxtime: at.time,
+          dep_code: cfg.mapping.department,
+          sub_type: '3',
+          pttype: right.pttype,
+          income: incomeCode,
+          staff: cfg.mapping.staff,
+          paidst: right.paidst || '02',
+          item_no: 1,
+          last_modified: nowDatetime,
+        });
+        if (incomeCode === '12') opdFeeTotal += feePrice;
+        else if (incomeCode === '13') dentalTotal += feePrice;
+        else otherTotal += feePrice;
+        opitemreceCount += 1;
+      }
+    }
+
+    // 2c. Ensure dt_list entry exists for HOSxP Dental workbench queue
+    const [existingDtList] = await db.execute('SELECT vn FROM dt_list WHERE vn=? LIMIT 1', [vn]);
+    if (existingDtList.length === 0) {
+      await insert(db, 'dt_list', {
+        vn,
+        hos_guid: guid(),
+      });
+    }
+
+    // 2d. Insert vn_stat after ovstdiag & opitemrece so dx0..dx5 and inc11/inc14/income match HOSxP
+    const grandTotal = dentalTotal + opdFeeTotal + otherTotal;
+    if (check.visitMode === 'new_visit') {
+      const isUcLike = String(right.paidst || '02') === '02';
+      const secondaryDx = [...dxSet].filter((c) => c !== cfg.mapping.diagnosis);
+      const aid =
+        `${check.patient.chwpart || ''}${check.patient.amppart || ''}${check.patient.tmbpart || ''}` || null;
+      await insert(db, 'vn_stat', {
+        vn,
+        hn: check.hn,
+        vstdate: screenDate,
+        hos_guid: guid(),
+        pdx: cfg.mapping.diagnosis,
+        main_pdx: cfg.mapping.diagnosis.slice(0, 3),
+        dx0: secondaryDx[0] || null,
+        dx1: secondaryDx[1] || null,
+        dx2: secondaryDx[2] || null,
+        dx3: secondaryDx[3] || null,
+        dx4: secondaryDx[4] || null,
+        dx5: secondaryDx[5] || null,
+        dx_doctor: cfg.mapping.doctor,
+        pttype: right.pttype,
+        pcode: right.pcode,
+        spclty: cfg.mapping.specialty,
+        sex: check.patient.sex,
+        age_y: age.y,
+        age_m: age.m,
+        age_d: age.d,
+        cid: check.patient.cid,
+        aid,
+        moopart: check.patient.moopart || null,
+        hospmain: check.hosxpPerson?.pttype_hospmain || null,
+        hospsub: check.hosxpPerson?.pttype_hospsub || null,
+        pttypeno: check.hosxpPerson?.pttype_no || null,
+        hcode: cfg.mapping.destHospcode,
+        ym: screenDate.slice(0, 7),
+        ill_visit: 'Y',
+        pt_subtype: 1,
+        income: grandTotal,
+        item_money: grandTotal,
+        uc_money: isUcLike ? grandTotal : 0,
+        paid_money: isUcLike ? 0 : grandTotal,
+        remain_money: 0,
+        inc_nondrug: 0,
+        inc11: dentalTotal,
+        inc14: opdFeeTotal,
+      });
     }
 
     // 3. Write pp_special rows (skip duplicates on same VN)
@@ -627,6 +801,8 @@ async function writeDentalAttempt(
       visitMode: check.visitMode,
       dentalCareId,
       dtmainCount,
+      opitemreceCount,
+      totalFee: grandTotal,
       ppSpecialCount,
       personScreenHeadId,
       replayed: false,

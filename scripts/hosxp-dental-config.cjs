@@ -1,5 +1,6 @@
 // Verified live clinic defaults for รพ.สต.บ้านโนนสว่าง HOSxP PCU XE dental writes.
-const POLICY_VERSION = 'dental-visit-20261221';
+// Aligned with live reference visit HN 0006140 (VN 691224135751) on 2026-12-24 (24/12/2569).
+const POLICY_VERSION = 'dental-visit-20261224';
 
 const REQUIRED_SERIALS = Object.freeze([
   'ovst_diag_id',
@@ -44,6 +45,19 @@ const PERSON_SCREEN_DENTAL = Object.freeze({
   }),
 });
 
+// Live dtmain behavior verified against VN 691224135751 & VN 691224145339.
+const DTTM_BEHAVIOR = Object.freeze({
+  '000167': Object.freeze({ icd9: '8931', icdMode: 'primary', ttcode: '01' }),
+  '000165': Object.freeze({ icd9: '8931', icdMode: 'primary', ttcode: '01' }),
+  '000159': Object.freeze({ icd9: '8931', icdMode: 'primary', ttcode: '01' }),
+  '000160': Object.freeze({ icd9: '8931', icdMode: 'primary', ttcode: '01' }),
+  '000164': Object.freeze({ icd9: '8931', icdMode: 'primary', ttcode: '01' }),
+  '000051': Object.freeze({ icd9: '8931', icdMode: 'primary', ttcode: '01' }),
+  '000170': Object.freeze({ icd9: '8931', icdMode: 'primary', ttcode: '01' }),
+  '000174': Object.freeze({ icd9: '9654', icdMode: 'fluoride', defaultIcd: 'K020', ttcode: '01' }),
+  '000179': Object.freeze({ icd9: '9654', icdMode: 'fluoride', defaultIcd: 'K020', ttcode: '01' }),
+});
+
 const DEFAULT_MAPPING = Object.freeze({
   department: '005', // ฝ่ายทันตสาธารณสุข
   specialty: '11', // ทันตกรรม
@@ -53,8 +67,11 @@ const DEFAULT_MAPPING = Object.freeze({
   pttypeFallback: '89',
   pttypePolicy: 'patient_or_fallback',
   chiefComplaint: 'ตรวจสุขภาพช่องปาก',
+  chiefComplaintOutreach: 'ออกหน่วยตรวจสุขภาพช่องปากในชุมชน',
   diagnosis: 'Z012',
-  existingVisitPolicy: 'attach_same_day',
+  opdServiceIcode: '3000976', // ค่าบริการผู้ป่วยนอก ในเวลาราชการ (100 บาท, income=12 -> inc14)
+  includeOpdServiceFee: true,
+  existingVisitPolicy: 'attach_same_day_dental',
 });
 
 function resolveConfig(envCfg = {}) {
@@ -66,12 +83,15 @@ function resolveConfig(envCfg = {}) {
     ...(envCfg.HOSXP_DENTAL_STAFF ? { staff: String(envCfg.HOSXP_DENTAL_STAFF).trim() } : {}),
     ...(envCfg.HOSXP_DEST_HOSPCODE ? { destHospcode: String(envCfg.HOSXP_DEST_HOSPCODE).trim() } : {}),
     ...(envCfg.HOSXP_DENTAL_PTTYPE_FALLBACK ? { pttypeFallback: String(envCfg.HOSXP_DENTAL_PTTYPE_FALLBACK).trim() } : {}),
+    ...(envCfg.HOSXP_DENTAL_OPD_SERVICE_ICODE ? { opdServiceIcode: String(envCfg.HOSXP_DENTAL_OPD_SERVICE_ICODE).trim() } : {}),
+    ...(envCfg.HOSXP_DENTAL_INCLUDE_OPD_FEE === 'false' ? { includeOpdServiceFee: false } : {}),
   };
   return {
     policyVersion: POLICY_VERSION,
     mapping,
     requiredSerials: REQUIRED_SERIALS,
     coreDttmCodes: CORE_DTTM_CODES,
+    dttmBehavior: DTTM_BEHAVIOR,
     oralPpSpecialCodes: ORAL_PP_SPECIAL_CODES,
     personScreenDental: PERSON_SCREEN_DENTAL,
   };
@@ -81,6 +101,7 @@ module.exports = {
   POLICY_VERSION,
   REQUIRED_SERIALS,
   CORE_DTTM_CODES,
+  DTTM_BEHAVIOR,
   ORAL_PP_SPECIAL_CODES,
   PERSON_SCREEN_DENTAL,
   DEFAULT_MAPPING,
