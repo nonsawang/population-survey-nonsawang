@@ -50,7 +50,7 @@ function verify(catalog) {
   );
   exact(
     catalog.doctor,
-    (r) => String(r.name || '').trim() === mapping.doctorName && r.active === 'Y',
+    (r) => String(r.name || '').trim().includes(mapping.doctorName) && r.active === 'Y',
     'DOCTOR_MAPPING'
   );
   exact(

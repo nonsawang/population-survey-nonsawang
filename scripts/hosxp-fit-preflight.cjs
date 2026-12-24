@@ -10,7 +10,7 @@ function verify(catalog) {
   exact(catalog.fee,r=>r.istatus==='Y'&&/fit test/i.test(r.name),'FIT_FEE_MAPPING');
   exact(catalog.department,r=>r.department.trim()==='ฝ่ายส่งเสริมสุขภาพ','DEPARTMENT_MAPPING');
   exact(catalog.specialty,r=>r.name.replace(/\s/g,'')==='อื่นๆ','SPECIALTY_MAPPING');
-  exact(catalog.doctor,r=>r.name.trim()==='กฤตพล'&&r.active==='Y','DOCTOR_MAPPING');
+  exact(catalog.doctor,r=>String(r.name||'').trim().includes('กฤตพล')&&r.active==='Y','DOCTOR_MAPPING');
   exact(catalog.diagnosis,r=>r.code===mapping.diagnosis,'DIAGNOSIS_MAPPING');
   for(const name of ['ovst','vn_stat','lab_head','lab_order','opitemrece','ovstdiag','serial']) {
     if(!catalog.engines.some(r=>r.table_name===name&&r.engine==='InnoDB'))issues.push('TRANSACTION_ENGINE_'+name);
