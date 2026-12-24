@@ -137,6 +137,24 @@ async function main() {
   let lastLoggedReaderReady = null;
   let lastErrorAt = 0;
 
+  // Optional real-time HOSxP on-demand lookup hook (active only on LAN PCs with HOSXP_DB_HOST).
+  let lookupWorker = null;
+  let lookupDbFactory = null;
+  let lastLookupPollAt = 0;
+  let lookupBackoffUntil = 0;
+  if (String(fileCfg.HOSXP_DB_HOST || '').trim()) {
+    try {
+      const lw = require('./hosxp-lookup-worker.cjs');
+      if (typeof lw.processOneLookupPass === 'function' && typeof lw.createHosxpDbFactory === 'function') {
+        lookupWorker = lw;
+        lookupDbFactory = lw.createHosxpDbFactory(fileCfg);
+        logger.log(`[hosxp-lookup] enabled inside card-station launcher`);
+      }
+    } catch {
+      lookupWorker = null;
+    }
+  }
+
   while (!stopping) {
     const nowMs = Date.now();
     if (nowMs - lastConfigCheckAt >= 15000) {
@@ -173,6 +191,23 @@ async function main() {
             ? `[card-station:${cfg.stationId}] reader ready (${report.backend || 'eform'}: ${report.readerName || 'unknown'})`
             : `[card-station:${cfg.stationId}] waiting for E-Form / NHSO Agent or card reader`
         );
+      }
+
+      if (lookupWorker && lookupDbFactory && nowMs >= lookupBackoffUntil && nowMs - lastLookupPollAt >= 1200) {
+        lastLookupPollAt = nowMs;
+        try {
+          const lres = await lookupWorker.processOneLookupPass({
+            client,
+            dbFactory: lookupDbFactory,
+            logger,
+          });
+          if (lres?.tableMissing) {
+            lookupBackoffUntil = nowMs + 60000;
+          }
+        } catch (lerr) {
+          lookupBackoffUntil = nowMs + 10000;
+          logger.error(`[hosxp-lookup] pass error: ${lerr?.message || 'UNKNOWN_ERROR'}`);
+        }
       }
     } catch (err) {
       sleepMs = 5000;

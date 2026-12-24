@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import CardReaderSourceBar from '@/components/CardReaderSourceBar';
+import HosxpLookupModal from '@/components/HosxpLookupModal';
 import DentalOdontogram from '@/components/dental/DentalOdontogram';
 import { useAuth } from '@/lib/auth';
 import { VALID_MOOS, validateCID } from '@/lib/utils';
@@ -73,6 +74,8 @@ export default function DentalScreeningPage() {
   );
   const [readingCard, setReadingCard] = useState(false);
   const [cardMessage, setCardMessage] = useState('');
+  const [hosxpLookupOpen, setHosxpLookupOpen] = useState(false);
+  const [hosxpLookupCid, setHosxpLookupCid] = useState('');
   const cardBusy = useRef(false);
 
   // Selected person & exam form
@@ -619,7 +622,19 @@ export default function DentalScreeningPage() {
                   <span className="spinner-border spinner-border-sm me-2" /> กำลังค้นหารายชื่อ…
                 </div>
               ) : rows.length === 0 ? (
-                <div className="text-center py-4 text-muted">ไม่พบรายชื่อตามเงื่อนไขที่ค้นหา</div>
+                <div className="text-center py-4 text-muted">
+                  <div className="mb-2">ไม่พบรายชื่อตามเงื่อนไขที่ค้นหา</div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary fw-semibold px-3"
+                    onClick={() => {
+                      setHosxpLookupCid(String(query || '').replace(/\D/g, '').slice(0, 13));
+                      setHosxpLookupOpen(true);
+                    }}
+                  >
+                    🔎 ค้นหาและดึงจาก HOSxP ทันที
+                  </button>
+                </div>
               ) : (
                 <>
                   <div className="small text-muted mb-2">
@@ -1133,6 +1148,19 @@ export default function DentalScreeningPage() {
           </div>
         )}
       </main>
+      {hosxpLookupOpen && (
+        <HosxpLookupModal
+          initialCid={hosxpLookupCid}
+          onClose={() => setHosxpLookupOpen(false)}
+          onImported={(imported) => {
+            setHosxpLookupOpen(false);
+            setQuery(imported.cid);
+            setPage(1);
+            setCardMessage(`✅ ดึงข้อมูล ${imported.name} จาก HOSxP เข้าสู่ระบบแล้ว`);
+            runSearch({ q: imported.cid, page: 1 });
+          }}
+        />
+      )}
     </>
   );
 }

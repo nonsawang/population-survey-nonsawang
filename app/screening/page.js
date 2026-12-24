@@ -10,6 +10,7 @@ import { createScreeningSaver, screeningToday } from '@/lib/screening-save';
 import { ScreeningHistory, ScreeningOverview } from '@/components/ScreeningWorkflow';
 import RegistrationStatus from '@/components/RegistrationStatus';
 import RegisterScreeningPerson from '@/components/RegisterScreeningPerson';
+import HosxpLookupModal from '@/components/HosxpLookupModal';
 import TopBar from '@/components/TopBar';
 import CloseRightsReview from '@/components/CloseRightsReview';
 import AnnualHealthScreening2570Modal from '@/components/survey/AnnualHealthScreening2570Modal';
@@ -30,6 +31,8 @@ export default function ScreeningPage() {
   const { user, loading } = useAuth();
   const router = useRouter();
   const [registerOpen,setRegisterOpen]=useState(false);
+  const [hosxpLookupOpen, setHosxpLookupOpen] = useState(false);
+  const [hosxpLookupCid, setHosxpLookupCid] = useState('');
   const [currentKPI, setCurrentKPI] = useState('ANNUAL2570');
   const [annualModalPerson, setAnnualModalPerson] = useState(null);
   const [annualQuery, setAnnualQuery] = useState('');
@@ -392,6 +395,29 @@ export default function ScreeningPage() {
     <>
       {['staff','admin'].includes(user.role) && <RegistrationStatus key={String(registerOpen)} />}
       {registerOpen && ['staff','admin'].includes(user.role) && <RegisterScreeningPerson onClose={()=>setRegisterOpen(false)} onRegistered={cid=>{setRegisterOpen(false);setSearchMode('cid');setSearchTerm(cid);setAppliedTerm(cid);setPage(1);setRetry(n=>n+1);setCardMessage('เพิ่มทะเบียนเว็บแล้ว รอตรวจทะเบียน HOSxP ยังไม่มีการสร้าง HN/visit');}} />}
+      {hosxpLookupOpen && ['staff','admin'].includes(user.role) && (
+        <HosxpLookupModal
+          initialCid={hosxpLookupCid}
+          onClose={() => setHosxpLookupOpen(false)}
+          onImported={(imported) => {
+            setHosxpLookupOpen(false);
+            if (currentKPI === 'ANNUAL2570') {
+              setAnnualQuery(imported.cid);
+              setAnnualCriteria({ q: imported.cid, moo: '', filter: 'all', ageGroup: 'all' });
+              setAnnualPage(1);
+              setAnnualSearched(true);
+              setAnnualRefresh((n) => n + 1);
+            } else {
+              setSearchMode('cid');
+              setSearchTerm(imported.cid);
+              setAppliedTerm(imported.cid);
+              setPage(1);
+              setRetry((n) => n + 1);
+            }
+            setCardMessage(`✅ ดึงข้อมูล ${imported.name} จาก HOSxP เข้าสู่ระบบแล้ว${imported.linked ? ' (ผูก HN แล้ว)' : ''}`);
+          }}
+        />
+      )}
       <TopBar />
       <div className="container survey-page screening-mobile py-3" style={{maxWidth:900}}>
         <h5 className="text-center mb-3 fw-bold" style={{color:'var(--primary)'}}>
@@ -673,8 +699,20 @@ export default function ScreeningPage() {
                       แสดง {(annualData?.rows || []).length} จาก {(annualData?.totalFiltered || 0).toLocaleString('th-TH')} คน • หน้า {annualPage}
                     </div>
                     {(annualData?.rows || []).length === 0 ? (
-                      <div className="alert alert-warning mb-0">
-                        ไม่พบรายชื่อตามคำค้นหรือเงื่อนไขที่เลือก กรุณาลองปรับคำค้นแล้วกดค้นหาอีกครั้ง
+                      <div className="alert alert-warning mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <span>ไม่พบรายชื่อตามคำค้นหรือเงื่อนไขที่เลือก กรุณาลองปรับคำค้นแล้วกดค้นหาอีกครั้ง</span>
+                        {['staff', 'admin'].includes(user.role) && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary fw-semibold"
+                            onClick={() => {
+                              setHosxpLookupCid(String(annualQuery || '').replace(/\D/g, '').slice(0, 13));
+                              setHosxpLookupOpen(true);
+                            }}
+                          >
+                            🔎 ดึงรายชื่อจาก HOSxP
+                          </button>
+                        )}
                       </div>
                     ) : (
                       <div className="row g-2">
@@ -807,7 +845,22 @@ export default function ScreeningPage() {
                     </p>
                     <p className="small mt-2 mb-0" role="status" aria-live="polite">{cardMessage}</p>
                   </div>
-                  {['staff','admin'].includes(user.role) && <button type="button" className="btn btn-outline-success mb-3" disabled={readingCard||saving} onClick={()=>setRegisterOpen(true)}><i className="fa-solid fa-user-plus me-2"/>เพิ่มบุคคลใหม่</button>}
+                  {['staff','admin'].includes(user.role) && (
+                    <div className="d-flex flex-wrap gap-2 mb-3">
+                      <button
+                        type="button"
+                        className="btn btn-outline-primary"
+                        disabled={readingCard||saving}
+                        onClick={()=>{
+                          setHosxpLookupCid(String(searchTerm||'').replace(/\D/g,'').slice(0,13));
+                          setHosxpLookupOpen(true);
+                        }}
+                      >
+                        <i className="fa-solid fa-cloud-arrow-down me-2"/>ดึงรายชื่อจาก HOSxP
+                      </button>
+                      <button type="button" className="btn btn-outline-success" disabled={readingCard||saving} onClick={()=>setRegisterOpen(true)}><i className="fa-solid fa-user-plus me-2"/>เพิ่มบุคคลใหม่</button>
+                    </div>
+                  )}
                   <form onSubmit={e=>{e.preventDefault();document.activeElement?.blur();doSearch();}} className="mb-3">
                     <div className="row g-2">
                       <div className="col-12 col-md-4"><label htmlFor="screening-search-mode" className="form-label">ค้นหาด้วย</label><select id="screening-search-mode" className="form-select" value={searchMode} onChange={e=>{setSearchMode(e.target.value);setPage(1);}}><option value="auto">ชื่อ / เลขบัตร / บ้านเลขที่</option><option value="name">ชื่อ–นามสกุล</option><option value="cid">เลขบัตรประชาชน</option><option value="house">บ้านเลขที่</option></select></div>
