@@ -308,6 +308,8 @@ export async function GET(request) {
         approvedBy: qState.approvedBy || '',
         approvedAt: qState.approvedAt || '',
         lastError: qState.error || '',
+        createdNewHouse: Boolean(qState.createdNewHouse),
+        houseId: qState.houseId || null,
         hn: linkRow?.hn || '',
         hosxpPersonId: linkRow?.hosxp_person_id || '',
         readiness,

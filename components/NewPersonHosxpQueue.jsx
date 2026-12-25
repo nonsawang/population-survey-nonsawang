@@ -265,7 +265,7 @@ export default function NewPersonHosxpQueue({ user }) {
       </div>
 
       <div className="alert alert-info py-2 px-3 small mb-3">
-        ℹ️ <strong>ระยะที่ 1:</strong> ระบบเช็กความครบถ้วนของสิทธิ (`pttype`), เพศ, ประเภท `TypeArea`, และบ้านเลขที่ใกล้เคียงให้พร้อมก่อน — รายการที่กด <strong>🚀 อนุมัติรอออก HN</strong> จะเข้าคิวรอตัวเชื่อม LAN ระยะที่ 2 (`patient` + `ptcardno` + `person`)
+        ℹ️ <strong>ระยะที่ 2 พร้อมใช้งาน:</strong> เมื่อกด <strong>🚀 อนุมัติรอออก HN</strong> ระบบ LAN จะดูดไปออกเลข <code>PCU-HN</code> + เขียน <code>patient</code> / <code>ptcardno</code> / <code>person</code> (และสร้าง <code>house</code> ใหม่เฉพาะรายการที่ติ๊กยืนยัน) พร้อมผูกกลับ Supabase อัตโนมัติผ่าน <code>hosxp_registry_link</code> ทุก 1 นาที (ต้องรัน SQL สร้างตาราง <code>survey_person_import_ledger</code> ใน HOSxP ครั้งแรก)
       </div>
 
       {error && <div className="alert alert-danger small" role="alert">{error}</div>}
@@ -291,6 +291,7 @@ export default function NewPersonHosxpQueue({ user }) {
               <option value="ready">พร้อมอนุมัติ</option>
               <option value="needs_fix">รอตรวจบ้านใหม่ / แก้ข้อมูล</option>
               <option value="approved">อนุมัติรอ LAN ออก HN</option>
+              <option value="failed">ส่งไม่สำเร็จ / ตรวจแก้</option>
               <option value="synced">ออก HN แล้ว</option>
             </select>
           </div>
@@ -453,6 +454,18 @@ export default function NewPersonHosxpQueue({ user }) {
                         {item.hn && (
                           <div className="text-success fw-bold mt-1">HN: {item.hn}</div>
                         )}
+                        {item.queueStatus === 'synced' && item.createdNewHouse && (
+                          <div className="mt-1">
+                            <span className="badge bg-info-subtle text-info-emphasis border border-info-subtle">
+                              สร้างบ้านใหม่ใน HOSxP แล้ว
+                            </span>
+                          </div>
+                        )}
+                        {item.queueStatus === 'failed' && item.lastError && (
+                          <div className="text-danger mt-1" style={{ fontSize: '.72rem' }}>
+                            {item.lastError}
+                          </div>
+                        )}
                         {item.approvedBy && item.queueStatus === 'approved' && (
                           <div className="text-muted mt-1" style={{ fontSize: '.72rem' }}>
                             โดย {item.approvedBy}
@@ -490,6 +503,34 @@ export default function NewPersonHosxpQueue({ user }) {
                             >
                               ↩ ยกเลิกคิว
                             </button>
+                          )}
+                          {item.queueStatus === 'failed' && (
+                            <>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary fw-bold"
+                                disabled={rowBusy}
+                                onClick={() => approveItem(item)}
+                              >
+                                {rowBusy ? 'กำลังบันทึก…' : '🚀 อนุมัติส่งใหม่'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                disabled={rowBusy}
+                                onClick={() => openEdit(item)}
+                              >
+                                ✏️ แก้ไขข้อมูล
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary"
+                                disabled={rowBusy}
+                                onClick={() => cancelApproval(item)}
+                              >
+                                ↩ คืนสถานะ
+                              </button>
+                            </>
                           )}
                         </div>
                       </td>

@@ -9,6 +9,7 @@ import { useAuth } from '@/lib/auth';
 import { VALID_MOOS, validateCID } from '@/lib/utils';
 import { getSavedCardSource, readCardWithSource } from '@/lib/eform-card.mjs';
 import {
+  applyDentalPreset,
   buildDentalPrintHtml,
   computeDentalSummary,
   createDefaultAdviceFlags,
@@ -297,7 +298,7 @@ export default function DentalScreeningPage() {
   };
 
   const pushUndo = () => {
-    setUndoStack((prev) => [...prev.slice(-24), { teethMap, gumSextants }]);
+    setUndoStack((prev) => [...prev.slice(-24), { teethMap, gumSextants, dentitionMode }]);
   };
 
   const handleTeethChange = (nextTeeth) => {
@@ -316,8 +317,21 @@ export default function DentalScreeningPage() {
       const last = prev[prev.length - 1];
       setTeethMap(last.teethMap);
       setGumSextants(last.gumSextants);
+      if (last.dentitionMode) setDentitionMode(last.dentitionMode);
       return prev.slice(0, -1);
     });
+  };
+
+  const handleApplyPreset = (presetKey) => {
+    pushUndo();
+    const next = applyDentalPreset(presetKey, {
+      teethMap,
+      gumSextants,
+      mode: dentitionMode,
+    });
+    setDentitionMode(next.mode);
+    setTeethMap(next.teethMap);
+    setGumSextants(next.gumSextants);
   };
 
   const handleReset = () => {
@@ -463,6 +477,9 @@ export default function DentalScreeningPage() {
         screen_date: screenDate,
         dental_care_type_id: dentalCareTypeId,
         service_place_type_id: servicePlaceTypeId,
+        dentition_mode: dentitionMode,
+        teeth_map: teethMap,
+        gum_sextants: gumSextants,
         care_text: careText,
         treatment_plan: treatmentPlan,
         recorded_by: lastSavedRecord?.recorded_by || user?.displayName || user?.username,
@@ -474,6 +491,23 @@ export default function DentalScreeningPage() {
       win.document.write(html);
       win.document.close();
     }
+  };
+
+  const previousExam = useMemo(
+    () => history.find((h) => h.screen_date !== screenDate && h.teeth_map) || null,
+    [history, screenDate]
+  );
+
+  const handleCopyPreviousExam = (prevRec) => {
+    if (!prevRec) return;
+    pushUndo();
+    const prevMode = prevRec.dentition_mode || dentitionMode;
+    setDentitionMode(prevMode);
+    setTeethMap(normalizeTeethMap(prevRec.teeth_map, prevMode));
+    setGumSextants(normalizeGumSextants(prevRec.gum_sextants));
+    setSaveMessage(
+      `📋 ดึงผังฟันเดิมจากวันที่ ${prevRec.screen_date} มาอัปเดตต่อแล้ว (ยังคงวันที่ตรวจ ${screenDate})`
+    );
   };
 
   const nextPerson = useMemo(() => {
@@ -906,6 +940,10 @@ export default function DentalScreeningPage() {
               onUndo={handleUndo}
               canUndo={undoStack.length > 0}
               onReset={handleReset}
+              onApplyPreset={handleApplyPreset}
+              age={selected?.age}
+              previousExamDate={previousExam?.screen_date || ''}
+              onCopyPreviousExam={previousExam ? () => handleCopyPreviousExam(previousExam) : undefined}
             />
 
             {/* Live Auto-Calculated Summary Strip */}
@@ -1174,13 +1212,24 @@ export default function DentalScreeningPage() {
                           <strong>{h.screen_date}</strong> • {h.overall_status} • DMFT:{' '}
                           {h.summary?.dmftTotal ?? 0} / dmft: {h.summary?.dmftDeciduousTotal ?? 0}
                         </div>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-outline-secondary"
-                          onClick={() => applyRecordToForm(h, selected.age)}
-                        >
-                          เปิดดูข้อมูลวันนี้
-                        </button>
+                        <div className="d-flex flex-wrap gap-1">
+                          {h.teeth_map && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-primary"
+                              onClick={() => handleCopyPreviousExam(h)}
+                            >
+                              📋 คัดลอกผังฟันมาวันนี้
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-secondary"
+                            onClick={() => applyRecordToForm(h, selected.age)}
+                          >
+                            เปิดดูข้อมูลวันนั้น
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
