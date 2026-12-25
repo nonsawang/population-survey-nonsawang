@@ -447,6 +447,12 @@ export default function HepScreeningHosxpQueue({ user }) {
           </small>
         </div>
         <div className="d-flex gap-2 flex-wrap">
+          <a
+            href="/hosxp-review#referral-tracker"
+            className="btn btn-sm btn-danger border border-light fw-bold rounded-pill px-3"
+          >
+            📋 ทะเบียนติดตามส่งต่อ
+          </a>
           <button
             type="button"
             className="btn btn-sm btn-light fw-bold rounded-pill px-3"

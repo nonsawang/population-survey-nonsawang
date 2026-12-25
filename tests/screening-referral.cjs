@@ -104,11 +104,93 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   assert.equal(audit.hbvPositive, true);
   assert.equal(audit.hcvPositive, false);
 
+  // 4b. Phase 2: Referral Follow-up Tracker overdue, stage derivation, non-PII & CSV safety
+  const ov30 = ref.computeReferralOverdue({
+    screenDate: '2026-11-20',
+    stage: 'detected',
+    todayIso: '2026-12-25',
+  });
+  assert.equal(ov30.level, 'critical');
+  assert.equal(ov30.daysSinceScreen, 35);
+
+  const ov14 = ref.computeReferralOverdue({
+    screenDate: '2026-12-08',
+    stage: 'detected',
+    todayIso: '2026-12-25',
+  });
+  assert.equal(ov14.level, 'warning');
+  assert.equal(ov14.daysSinceScreen, 17);
+
+  const ovMissed = ref.computeReferralOverdue({
+    screenDate: '2026-12-10',
+    stage: 'appointed',
+    appointmentDate: '2026-12-20',
+    todayIso: '2026-12-25',
+  });
+  assert.equal(ovMissed.level, 'missed_appt');
+
+  const ovClosed = ref.computeReferralOverdue({
+    screenDate: '2026-10-01',
+    stage: 'treated',
+    appointmentDate: '2026-10-15',
+    todayIso: '2026-12-25',
+  });
+  assert.equal(ovClosed.level, 'none');
+
+  const rowDetected = ref.buildReferralTrackerRow({
+    type: 'FIT',
+    person: { person_id: '001', cid: sampleCid, title: 'นาย', fname: 'เอ', lname: 'บี', birth_date: '1964-01-01', moo: '14', house: '10', vhv: 'อสม.แดง' },
+    screenDate: '2026-12-01',
+    todayIso: '2026-12-25',
+  });
+  assert.equal(rowDetected.stage, 'detected');
+  assert.ok(!JSON.stringify(rowDetected).includes(sampleCid));
+
+  const rowIssued = ref.buildReferralTrackerRow({
+    type: 'HEP',
+    person: { person_id: '002', cid: sampleCid, title: 'นาง', fname: 'ซี', lname: 'ดี', moo: '14', house: '11', vhv: 'อสม.ฟ้า' },
+    screenDate: '2026-12-20',
+    hbvResult: 'positive',
+    hcvResult: 'positive',
+    issuedLog: { refNo: 'REF-HEP-2570-001', appointmentDate: '2026-12-29' },
+    todayIso: '2026-12-25',
+  });
+  assert.equal(rowIssued.stage, 'slip_issued');
+  assert.equal(rowIssued.resultSummary, 'HBV+ / HCV+');
+
+  const rowFollowed = ref.buildReferralTrackerRow({
+    type: 'FIT',
+    person: { person_id: '003', cid: sampleCid, title: 'นาย', fname: 'อี', lname: 'เอฟ', moo: '1', house: '5' },
+    screenDate: '2026-11-01',
+    issuedLog: { refNo: 'REF-FIT-2570-002' },
+    followupLog: { stage: 'confirmed', confirmOutcome: 'polyp', confirmDate: '2026-12-10', treatmentNote: '=1+1' },
+    todayIso: '2026-12-25',
+  });
+  assert.equal(rowFollowed.stage, 'confirmed');
+  assert.equal(rowFollowed.overdue.level, 'none');
+  assert.equal(rowFollowed.confirmOutcomeLabel, 'พบติ่งเนื้อ (Polyp)');
+
+  const followupAudit = ref.buildReferralFollowupAuditDetails({
+    type: 'FIT',
+    personId: '003',
+    cid: sampleCid,
+    stage: 'confirmed',
+    confirmOutcome: 'polyp',
+  });
+  assert.ok(!JSON.stringify(followupAudit).includes(sampleCid));
+  assert.equal(followupAudit.maskedCid, '1-xxxx-xxxxx-xx-8');
+
+  const csv = ref.buildReferralTrackerCsv([rowFollowed]);
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes("'=1+1"), 'CSV must neutralize formula injection');
+
   // 5. Babel JSX parse checks
   for (const rel of [
     'lib/screening-referral.mjs',
     'app/api/screening-referral/route.js',
     'components/ScreeningReferralModal.jsx',
+    'components/ReferralFollowupTracker.jsx',
+    'app/hosxp-review/page.js',
     'app/screening/page.js',
     'components/FitScreeningHosxpQueue.jsx',
     'components/HepScreeningHosxpQueue.jsx',
