@@ -11,6 +11,7 @@ import {
   buildThaiMedAuditDetails,
   computeThaiMedSummary,
   maskCidForThaiMed,
+  parseThaiMedCloseIntentRow,
 } from '@/lib/thai-med-service.mjs';
 
 export const runtime = 'nodejs';
@@ -92,13 +93,163 @@ export async function GET(request) {
     const headers = headersFor(key);
     const today = bangkokToday();
 
+    if (action === 'queue') {
+      const statusFilter = String(searchParams.get('status') || 'all').trim();
+      const placeFilter = String(searchParams.get('place') || 'all').trim();
+      const mooFilter = String(searchParams.get('moo') || '').trim();
+      const qNorm = String(searchParams.get('q') || '').trim().toLowerCase();
+
+      const [svcRes, syncRes, closeRes] = await Promise.all([
+        fetchJson(
+          `${url}/rest/v1/activity_logs?action=eq.THAI_MED_SERVICE&select=id,target_id,username,details,created_at&order=created_at.desc,id.desc&limit=1000`,
+          { headers }
+        ),
+        fetchJson(
+          `${url}/rest/v1/activity_logs?action=eq.THAI_MED_HOSXP_SYNC&select=id,target_id,username,details,created_at&order=created_at.desc,id.desc&limit=1000`,
+          { headers }
+        ),
+        fetchJson(
+          `${url}/rest/v1/activity_logs?action=eq.THAI_MED_CLOSE_INTENT&select=id,target_id,username,details,created_at&order=created_at.desc,id.desc&limit=1000`,
+          { headers }
+        ),
+      ]);
+
+      const latestSvcByKey = new Map();
+      for (const row of svcRes.ok && Array.isArray(svcRes.body) ? svcRes.body : []) {
+        const pid = String(row.target_id || '').trim();
+        const d = parseDetails(row.details);
+        const sd = String(d.screenDate || '').trim();
+        if (!pid || !sd) continue;
+        const k = `${pid}:${sd}`;
+        if (!latestSvcByKey.has(k)) {
+          latestSvcByKey.set(k, { id: row.id, ...d, recordedBy: d.recordedBy || row.username || '', createdAt: row.created_at || '' });
+        }
+      }
+
+      const latestSyncByKey = new Map();
+      for (const row of syncRes.ok && Array.isArray(syncRes.body) ? syncRes.body : []) {
+        const pid = String(row.target_id || '').trim();
+        const d = parseDetails(row.details);
+        const sd = String(d.screenDate || '').trim();
+        if (!pid || !sd) continue;
+        const k = `${pid}:${sd}`;
+        if (!latestSyncByKey.has(k)) {
+          latestSyncByKey.set(k, { ...d, loggedBy: row.username || '', loggedAt: row.created_at || '' });
+        }
+      }
+
+      const closeByVn = new Map();
+      const closeByKey = new Map();
+      for (const row of closeRes.ok && Array.isArray(closeRes.body) ? closeRes.body : []) {
+        const c = parseThaiMedCloseIntentRow(row);
+        if (!c) continue;
+        const vnKey = `${c.personId}::${c.vn}`;
+        if (!closeByVn.has(vnKey)) closeByVn.set(vnKey, c);
+        if (c.screenDate) {
+          const dateKey = `${c.personId}:${c.screenDate}`;
+          if (!closeByKey.has(dateKey)) closeByKey.set(dateKey, c);
+        }
+      }
+
+      const pids = [...new Set([...latestSvcByKey.values()].map((r) => r.personId).filter(Boolean))];
+      const popMap = new Map();
+      for (let i = 0; i < pids.length; i += 100) {
+        const chunk = pids.slice(i, i + 100);
+        const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+        const pRes = await fetchJson(
+          `${url}/rest/v1/population?person_id=in.(${encodeURIComponent(inList)})&select=person_id,cid,title,fname,lname,birth_date,moo,house`,
+          { headers }
+        );
+        if (pRes.ok && Array.isArray(pRes.body)) {
+          for (const p of pRes.body) popMap.set(p.person_id, p);
+        }
+      }
+
+      const counts = { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, outreach: 0 };
+      const villageSet = new Set();
+      const items = [];
+
+      for (const [k, rec] of latestSvcByKey.entries()) {
+        const pop = popMap.get(rec.personId) || {};
+        const sync = latestSyncByKey.get(k) || {};
+        const queueStatus = ['approved', 'synced', 'failed'].includes(sync.status) ? sync.status : 'draft';
+        const place = rec.inHospcodeService === 'Y' ? 'Y' : 'N';
+        const mooVal = String(pop.moo || '').trim();
+        const fullname = `${pop.title || ''}${pop.fname || ''} ${pop.lname || ''}`.trim() || rec.personId;
+
+        counts.total += 1;
+        counts[queueStatus] += 1;
+        if (place === 'N') counts.outreach += 1;
+        if (mooVal && mooVal !== '-') villageSet.add(mooVal);
+
+        if (statusFilter !== 'all' && queueStatus !== statusFilter) continue;
+        if (placeFilter !== 'all' && place !== placeFilter) continue;
+        if (mooFilter && mooVal !== mooFilter) continue;
+        if (qNorm) {
+          const hay = `${fullname} ${rec.personId} ${pop.house || ''} ${mooVal} ${rec.cc || ''} ${rec.serviceText || ''} ${rec.icd10Primary || ''} ${rec.icd10ThaiMed || ''}`.toLowerCase();
+          if (!hay.includes(qNorm)) continue;
+        }
+
+        const hosxpVn = sync.hosxpVn || '';
+        const closeInfo =
+          (hosxpVn && closeByVn.get(`${rec.personId}::${hosxpVn}`)) ||
+          closeByKey.get(k) ||
+          null;
+
+        items.push({
+          key: k,
+          personId: rec.personId,
+          fullname,
+          age: computeAge(pop.birth_date),
+          house: pop.house || '-',
+          moo: mooVal || '-',
+          maskedCid: rec.maskedCid || maskCidForThaiMed(pop.cid),
+          screenDate: rec.screenDate,
+          inHospcodeService: place,
+          bodyZoneKey: rec.bodyZoneKey || '',
+          organId: Number(rec.organId || 46),
+          cc: rec.cc || '',
+          icd10Primary: rec.icd10Primary || '',
+          icd10ThaiMed: rec.icd10ThaiMed || '',
+          serviceText: rec.serviceText || '',
+          resultId: Number(rec.resultId || 3),
+          nextAppointmentDate: rec.nextAppointmentDate || '',
+          note: rec.note || '',
+          includeOpdFee: rec.includeOpdFee !== false,
+          operations: Array.isArray(rec.operations) ? rec.operations : [],
+          herbalDrugs: Array.isArray(rec.herbalDrugs) ? rec.herbalDrugs : [],
+          vitals: rec.vitals || {},
+          operationCount: Array.isArray(rec.operations) ? rec.operations.length : 0,
+          drugCount: Array.isArray(rec.herbalDrugs) ? rec.herbalDrugs.length : 0,
+          grandTotal: Number(rec.grandTotal || 0),
+          providerId: Number(rec.providerId || 9),
+          queueStatus,
+          hosxpVn,
+          closeInfo: closeInfo
+            ? {
+                state: closeInfo.state,
+                authenCode: closeInfo.authenCode,
+                seq: closeInfo.seq,
+                vn: closeInfo.vn,
+              }
+            : null,
+          lastError: sync.error || '',
+          approvedBy: sync.approvedBy || '',
+          recordedBy: rec.recordedBy || '',
+        });
+      }
+
+      const villages = [...villageSet].sort((a, b) => Number(a) - Number(b));
+      return authResponse({ ok: true, counts, villages, items });
+    }
+
     if (action === 'detail') {
       const personId = String(searchParams.get('personId') || '').trim();
       if (!personId) {
         return authResponse({ error: 'กรุณาระบุรหัสบุคคล' }, 400);
       }
 
-      const [popRes, logRes, syncRes, annualRes] = await Promise.all([
+      const [popRes, logRes, syncRes, closeRes, annualRes] = await Promise.all([
         fetchJson(
           `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(personId)}&select=person_id,cid,title,fname,lname,birth_date,moo,house,vhv,chronic&limit=1`,
           { headers }
@@ -109,6 +260,10 @@ export async function GET(request) {
         ),
         fetchJson(
           `${url}/rest/v1/activity_logs?action=eq.THAI_MED_HOSXP_SYNC&target_id=eq.${encodeURIComponent(personId)}&select=id,username,details,created_at&order=created_at.desc,id.desc&limit=20`,
+          { headers }
+        ),
+        fetchJson(
+          `${url}/rest/v1/activity_logs?action=eq.THAI_MED_CLOSE_INTENT&target_id=eq.${encodeURIComponent(personId)}&select=id,target_id,username,details,created_at&order=created_at.desc,id.desc&limit=20`,
           { headers }
         ),
         fetchJson(
@@ -129,13 +284,35 @@ export async function GET(request) {
         if (sd && !syncByDate.has(sd)) syncByDate.set(sd, d);
       }
 
+      const closeByVn = new Map();
+      const closeByDate = new Map();
+      for (const crow of closeRes.ok && Array.isArray(closeRes.body) ? closeRes.body : []) {
+        const c = parseThaiMedCloseIntentRow(crow);
+        if (!c) continue;
+        if (!closeByVn.has(c.vn)) closeByVn.set(c.vn, c);
+        if (c.screenDate && !closeByDate.has(c.screenDate)) closeByDate.set(c.screenDate, c);
+      }
+
       const history = (logRes.ok && Array.isArray(logRes.body) ? logRes.body : []).map((row) => {
         const d = parseDetails(row.details);
         const sync = syncByDate.get(d.screenDate);
+        const closeInfo =
+          (sync?.hosxpVn && closeByVn.get(sync.hosxpVn)) ||
+          closeByDate.get(d.screenDate) ||
+          null;
         return {
           id: row.id,
           ...d,
           hosxpSyncStatus: sync?.status || 'draft',
+          hosxpVn: sync?.hosxpVn || '',
+          closeInfo: closeInfo
+            ? {
+                state: closeInfo.state,
+                authenCode: closeInfo.authenCode,
+                seq: closeInfo.seq,
+                vn: closeInfo.vn,
+              }
+            : null,
           recordedBy: d.recordedBy || row.username || '',
           createdAt: row.created_at || '',
         };
@@ -166,6 +343,8 @@ export async function GET(request) {
         today,
         person: {
           personId: pop.person_id,
+          cid: pop.cid || '',
+          birthDate: pop.birth_date || '',
           name: `${pop.title || ''}${pop.fname || ''} ${pop.lname || ''}`.trim(),
           age: computeAge(pop.birth_date),
           house: pop.house || '-',
@@ -311,7 +490,60 @@ export async function POST(request) {
       return authResponse({ error: 'รูปแบบข้อมูลไม่ถูกต้อง' }, 400);
     }
 
-    if (String(body?.action || '').trim() !== 'save') {
+    const action = String(body?.action || '').trim();
+    const { url, key } = databaseConfig(true);
+    const headers = headersFor(key);
+
+    if (action === 'approve' || action === 'cancel_approval') {
+      const personId = String(body?.personId || '').trim();
+      const screenDate = String(body?.screenDate || '').trim().slice(0, 10);
+      if (!personId || !/^\d{4}-\d{2}-\d{2}$/.test(screenDate)) {
+        return authResponse({ error: 'ข้อมูลไม่ครบถ้วนหรือไม่ถูกต้อง' }, 400);
+      }
+      if (action === 'approve' && personId.startsWith('P-')) {
+        return authResponse(
+          { error: 'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อน' },
+          400
+        );
+      }
+      const popRes = await fetchJson(
+        `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(personId)}&select=person_id,cid&limit=1`,
+        { headers }
+      );
+      const pop = popRes.ok && Array.isArray(popRes.body) ? popRes.body[0] : null;
+      const details =
+        action === 'approve'
+          ? {
+              status: 'approved',
+              screenDate,
+              approvedBy: user.displayName || user.username || 'staff',
+              approvedAt: new Date().toISOString(),
+              maskedCid: maskCidForThaiMed(pop?.cid),
+            }
+          : {
+              status: 'draft',
+              screenDate,
+              cancelledBy: user.displayName || user.username || 'staff',
+              updatedAt: new Date().toISOString(),
+            };
+
+      await fetchJson(`${url}/rest/v1/activity_logs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify([
+          {
+            user_id: user.userId || null,
+            username: user.username || 'staff',
+            action: 'THAI_MED_HOSXP_SYNC',
+            target_id: personId,
+            details: JSON.stringify(details),
+          },
+        ]),
+      });
+      return authResponse({ ok: true, queueStatus: details.status });
+    }
+
+    if (action !== 'save') {
       return authResponse({ error: 'ไม่รองรับคำสั่งนี้' }, 400);
     }
 
@@ -331,9 +563,6 @@ export async function POST(request) {
     if (summary.operations.length === 0 && summary.herbalDrugs.length === 0) {
       return authResponse({ error: 'กรุณาเลือกอย่างน้อย 1 หัตถการ หรือ 1 รายการยาสมุนไพร' }, 400);
     }
-
-    const { url, key } = databaseConfig(true);
-    const headers = headersFor(key);
 
     const popRes = await fetchJson(
       `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(personId)}&select=person_id,cid&limit=1`,

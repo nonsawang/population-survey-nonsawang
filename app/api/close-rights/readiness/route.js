@@ -10,6 +10,7 @@ import {
   readBody,
 } from '@/lib/server-auth';
 import { bangkokToday, loadSinglePersonHepSnapshot } from '@/lib/hep-screening-server.mjs';
+import { loadSinglePersonThaiMedSnapshot } from '@/lib/thai-med-server.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,7 +48,7 @@ export async function POST(request) {
     const queueEnabled = agentEnabled || process.env.NHSO_CLOSE_MANUAL_QUEUE_ENABLED === 'true';
     const directQueueEnabled = process.env.NHSO_CLOSE_MANUAL_QUEUE_ENABLED === 'true';
 
-    if (kpi === 'HEP') {
+    if (kpi === 'HEP' || kpi === 'THAI_MED') {
       if (!directQueueEnabled) {
         blockers.push({
           code: 'QUEUE_DISABLED',
@@ -64,7 +65,7 @@ export async function POST(request) {
     } else {
       blockers.push({
         code: 'KPI_NOT_SUPPORTED',
-        message: 'ระบบปิดสิทธิ์ปัจจุบันรองรับการคัดกรอง FIT Test และไวรัสตับอักเสบ B/C',
+        message: 'ระบบปิดสิทธิ์ปัจจุบันรองรับการคัดกรอง FIT Test, ไวรัสตับอักเสบ B/C และแพทย์แผนไทย',
       });
     }
 
@@ -238,19 +239,61 @@ export async function POST(request) {
           intent: snap.intent,
         };
       }
+    } else if (personId && kpi === 'THAI_MED') {
+      const { url, key } = databaseConfig(true);
+      const snap = await loadSinglePersonThaiMedSnapshot(url, key, personId);
+      if (!snap) {
+        blockers.push({ code: 'THAI_MED_PERSON_NOT_FOUND', message: 'ไม่พบข้อมูลผู้รับบริการรายนี้' });
+      } else {
+        if (!snap.hasTodayService) {
+          blockers.push({
+            code: 'CURRENT_DAY_THAI_MED_REQUIRED',
+            message: `ต้องบันทึกบริการแพทย์แผนไทยของวันนี้ (${snap.today}) ก่อนปิดสิทธิ์`,
+          });
+        } else {
+          if (!snap.isApproved) {
+            blockers.push({
+              code: 'THAI_MED_APPROVAL_REQUIRED',
+              message:
+                'ยังไม่ได้อนุมัติบริการแพทย์แผนไทยส่ง LAN (กดปุ่ม "อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที" ด้านล่างได้)',
+            });
+          } else if (!snap.isImported) {
+            blockers.push({
+              code: 'THAI_MED_VISIT_REQUIRED',
+              message:
+                'อนุมัติส่ง LAN แล้ว กำลังรอตัวเชื่อม LAN นำเข้า HOSxP เพื่อออกเลข VN',
+            });
+          }
+        }
+
+        statusDetail = {
+          today: snap.today,
+          screenDate: snap.record?.screenDate || null,
+          result: snap.serviceText || null,
+          cc: snap.cc || '',
+          serviceText: snap.serviceText || '',
+          inHospcodeService: snap.inHospcodeService,
+          hasTodayService: snap.hasTodayService,
+          isApproved: snap.isApproved,
+          isImported: snap.isImported,
+          vn: snap.hosxpVn || snap.intent?.vn || null,
+          estimatedAmount: snap.estimatedAmount,
+          intent: snap.intent,
+        };
+      }
     }
 
-    const effectiveQueueEnabled = kpi === 'HEP' ? directQueueEnabled : queueEnabled;
+    const effectiveQueueEnabled = kpi === 'HEP' || kpi === 'THAI_MED' ? directQueueEnabled : queueEnabled;
     const readyToQueue =
       !isReadOnly() &&
       effectiveQueueEnabled &&
-      ['FOBT', 'HEP'].includes(kpi) &&
+      ['FOBT', 'HEP', 'THAI_MED'].includes(kpi) &&
       (personId ? blockers.length === 0 && !statusDetail?.intent : true);
 
     return authResponse({
       canSubmit: false,
       canRequest: readyToQueue,
-      transport: kpi === 'HEP' ? 'direct' : agentEnabled ? 'agent' : 'direct',
+      transport: kpi === 'HEP' || kpi === 'THAI_MED' ? 'direct' : agentEnabled ? 'agent' : 'direct',
       queueEnabled: effectiveQueueEnabled,
       manualOnly: true,
       patientVerified: Boolean(statusDetail?.isImported),

@@ -18,6 +18,7 @@ import AnnualHealthScreening2570Modal from '@/components/survey/AnnualHealthScre
 import HepScreeningHosxpQueue from '@/components/HepScreeningHosxpQueue';
 import FitScreeningHosxpQueue from '@/components/FitScreeningHosxpQueue';
 import DentalScreeningHosxpQueue from '@/components/DentalScreeningHosxpQueue';
+import ThaiMedHosxpQueue from '@/components/ThaiMedHosxpQueue';
 import ReferralFollowupTracker from '@/components/ReferralFollowupTracker';
 
 const STATES = {
@@ -51,7 +52,7 @@ export default function HosxpReviewPage() {
       setSection(
         ['screening-review', 'authen-report'].includes(hash)
           ? 'screening-review'
-          : ['house-gps', 'nhso-api', 'new-people', 'new-person-queue', 'screening-2570', 'hep-queue', 'fit-queue', 'referral-tracker', 'dental-queue'].includes(hash)
+          : ['house-gps', 'nhso-api', 'new-people', 'new-person-queue', 'screening-2570', 'hep-queue', 'fit-queue', 'referral-tracker', 'dental-queue', 'thai-med-queue'].includes(hash)
           ? hash
           : 'population-review'
       );
@@ -139,7 +140,7 @@ export default function HosxpReviewPage() {
   return <><TopBar showAdmin /><main className="container survey-page py-4 hosxp-workspace">
     <header className="survey-heading"><div><p className="survey-eyebrow">สำหรับเจ้าหน้าที่</p><h1>ตรวจสอบก่อนส่ง HOSxP</h1><p>จับคู่บุคคล ตรวจค่าเดิม–ใหม่ และอนุมัติรายการรอส่ง</p></div><a href="/" className="btn btn-outline-secondary">กลับหน้าสำรวจ</a></header>
     {allowed && <><HosxpSyncStatus/><nav className="nav nav-pills gap-2 mb-4" aria-label="ประเภทงานตรวจสอบ">
-      {[['population-review','สำรวจบ้าน'],['new-people','ผู้ที่เพิ่มใหม่ (นอก HOSxP)'],['new-person-queue','ขึ้นทะเบียนคนใหม่ (ออก HN)'],['screening-review','คัดกรอง'],['screening-2570','คัดกรอง 2570 (1B / DMHT)'],['fit-queue','คัดกรอง FIT Test'],['hep-queue','คัดกรอง HBV/HCV'],['referral-tracker','ติดตามส่งต่อ (FIT / HBV-HCV)'],['dental-queue','คัดกรองตรวจฟัน'],['house-gps','พิกัดบ้าน'],['nhso-api','เชื่อมต่อ NHSO API']].map(([id,label]) =>
+      {[['population-review','สำรวจบ้าน'],['new-people','ผู้ที่เพิ่มใหม่ (นอก HOSxP)'],['new-person-queue','ขึ้นทะเบียนคนใหม่ (ออก HN)'],['screening-review','คัดกรอง'],['screening-2570','คัดกรอง 2570 (1B / DMHT)'],['fit-queue','คัดกรอง FIT Test'],['hep-queue','คัดกรอง HBV/HCV'],['referral-tracker','ติดตามส่งต่อ (FIT / HBV-HCV)'],['dental-queue','คัดกรองตรวจฟัน'],['thai-med-queue','แพทย์แผนไทยนอกพื้นที่'],['house-gps','พิกัดบ้าน'],['nhso-api','เชื่อมต่อ NHSO API']].map(([id,label]) =>
         <a key={id} href={'#'+id} aria-current={section===id?'page':undefined} className={'nav-link '+(section===id?'active':'')}>{label}</a>)}
     </nav>
     {section==='new-people' && <NewPeopleTracker key={identity+':new'} user={user} onOpenHouse={(m, h) => router.push('/?' + new URLSearchParams({ moo: String(m), house: String(h) }).toString())}/>}
@@ -150,6 +151,7 @@ export default function HosxpReviewPage() {
     {section==='hep-queue' && <HepScreeningHosxpQueue key={identity+':hep'} user={user}/>}
     {section==='referral-tracker' && <ReferralFollowupTracker key={identity+':referral'} user={user}/>}
     {section==='dental-queue' && <DentalScreeningHosxpQueue key={identity+':dental'} user={user}/>}
+    {section==='thai-med-queue' && <ThaiMedHosxpQueue key={identity+':thaimed'} user={user}/>}
     {section==='nhso-api' && <NhsoApiSettingsCard key={identity+':nhso-tab'}/>}
     {section==='house-gps' && <HouseGpsReview key={identity}/>}
     {section==='population-review' && <><details id="identity-tools" className="card p-3 mb-4 workflow-section"><summary className="fw-bold">เครื่องมือจับคู่รหัสบุคคลและจัดการแถวซ้ำ</summary><div className="mt-3"><PersonIdentity key={identity+':identity'}/></div></details><h2 id="population-review" className="h4 mb-3">ตรวจข้อมูลบุคคลก่อนส่ง HOSxP</h2></>}</>}

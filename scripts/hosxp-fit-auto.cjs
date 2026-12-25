@@ -99,6 +99,14 @@ async function run(config,optionsFile){
    try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-referout-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.referoutLimit)||5))}));}
    catch{report.referout_error=true;}
   }
+  if(opt.thaiMedEnabled!==false){
+   try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-thai-med-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.thaiMedLimit)||5))}));}
+   catch{report.thai_med_error=true;}
+  }
+  if(opt.thaiMedCloseEnabled!==false){
+   try{await db.query('SELECT 1');Object.assign(report,await require('./nhso-thai-med-close.cjs').reconcile({source,db,config,closeLimit:Math.min(10,Math.max(1,Number(opt.thaiMedCloseLimit)||10))}));}
+   catch{report.thai_med_close_error=true;}
+  }
   return report;
  }finally{await db.end();}
 }

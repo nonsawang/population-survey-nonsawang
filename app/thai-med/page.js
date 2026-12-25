@@ -3,15 +3,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import TopBar from '@/components/TopBar';
 import CardReaderSourceBar from '@/components/CardReaderSourceBar';
+import CloseRightsReview from '@/components/CloseRightsReview';
 import HosxpLookupModal from '@/components/HosxpLookupModal';
 import ThaiMedBodyMap from '@/components/thai-med/ThaiMedBodyMap';
 import { useAuth } from '@/lib/auth';
 import { VALID_MOOS, validateCID } from '@/lib/utils';
 import { getSavedCardSource, readCardWithSource } from '@/lib/eform-card.mjs';
 import {
+  buildThaiMedAppointmentSlipHtml,
   buildThaiMedPrintHtml,
   computeThaiMedSummary,
   createDefaultThaiMedDraft,
+  suggestNextThaiMedAppointmentDate,
   THAI_MED_HERBAL_DRUGS,
   THAI_MED_OPD_FEE,
   THAI_MED_OPERATIONS,
@@ -152,6 +155,18 @@ export default function ThaiMedPage() {
         );
         const data = await res.json().catch(() => ({}));
         if (res.ok && data?.ok) {
+          if (data.person) {
+            setSelected((prev) =>
+              prev && prev.personId === personRow.personId
+                ? {
+                    ...prev,
+                    cid: data.person.cid || prev.cid || '',
+                    birthDate: data.person.birthDate || prev.birthDate || '',
+                    maskedCid: data.person.maskedCid || prev.maskedCid || '',
+                  }
+                : prev
+            );
+          }
           const hist = Array.isArray(data.history) ? data.history : [];
           setHistory(hist);
           setTodayVitals(data.todayVitals || null);
@@ -348,6 +363,22 @@ export default function ThaiMedPage() {
       person: selected,
       record: { ...draft, screenDate },
       summary,
+    });
+    const win = window.open('', '_blank', 'width=820,height=900');
+    if (win) {
+      win.document.write(html);
+      win.document.close();
+    }
+  };
+
+  const handlePrintAppointmentSlip = (overrideRecord = null) => {
+    if (!selected) return;
+    const targetRec = overrideRecord || { ...draft, screenDate };
+    const targetSummary = overrideRecord ? computeThaiMedSummary(overrideRecord) : summary;
+    const html = buildThaiMedAppointmentSlipHtml({
+      person: selected,
+      record: targetRec,
+      summary: targetSummary,
     });
     const win = window.open('', '_blank', 'width=820,height=900');
     if (win) {
@@ -993,7 +1024,17 @@ export default function ThaiMedPage() {
                       className="form-select form-select-sm"
                       style={{ minHeight: 38, fontSize: 15 }}
                       value={draft.resultId}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, resultId: Number(e.target.value) }))}
+                      onChange={(e) => {
+                        const nextResultId = Number(e.target.value);
+                        setDraft((prev) => ({
+                          ...prev,
+                          resultId: nextResultId,
+                          nextAppointmentDate:
+                            nextResultId === 1 && !prev.nextAppointmentDate
+                              ? suggestNextThaiMedAppointmentDate(screenDate, 7)
+                              : prev.nextAppointmentDate,
+                        }));
+                      }}
                     >
                       {THAI_MED_SERVICE_RESULTS.map((r) => (
                         <option key={r.id} value={r.id}>{r.name}</option>
@@ -1042,11 +1083,46 @@ export default function ThaiMedPage() {
                     รวม {summary.grandTotal.toFixed(2)} บาท
                   </div>
                 </div>
+
+                {(draft.resultId === 1 || draft.nextAppointmentDate) && (
+                  <div
+                    className="mt-3 p-3 rounded-3 d-flex flex-wrap justify-content-between align-items-center gap-2"
+                    style={{ background: '#ecfdf5', border: '1.5px dashed #0f766e' }}
+                  >
+                    <div className="small">
+                      <div className="fw-bold text-success">
+                        📅 เคสนัดต่อเนื่อง {draft.nextAppointmentDate ? `(นัดวันที่ ${draft.nextAppointmentDate})` : '(กรุณาระบุวันนัดด้านบน)'}
+                      </div>
+                      <div className="text-muted">
+                        พิมพ์ใบนัดนวดต่อเนื่องขนาด A4 พร้อมคำแนะนำการเตรียมตัวให้ผู้รับบริการนำกลับมาในครั้งถัดไป
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-success fw-bold rounded-pill px-3"
+                      onClick={() => handlePrintAppointmentSlip()}
+                    >
+                      📅 พิมพ์ใบนัดนวดต่อเนื่อง (A4)
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
             {saveMessage && <div className="alert alert-success fw-semibold mb-0" role="status">{saveMessage}</div>}
             {saveError && <div className="alert alert-danger fw-semibold mb-0" role="alert">{saveError}</div>}
+
+            {screenDate === bangkokToday() && (
+              <CloseRightsReview
+                person={selected}
+                kpi="THAI_MED"
+                serviceName="บริการแพทย์แผนไทย"
+                date={screenDate}
+                result={summary.serviceText}
+                saved={Boolean(lastSavedRecord && lastSavedRecord.screenDate === screenDate)}
+                busy={saving}
+              />
+            )}
 
             {history.length > 0 && (
               <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
@@ -1054,13 +1130,32 @@ export default function ThaiMedPage() {
                   <h2 className="h6 fw-bold mb-2">ประวัติรับบริการแพทย์แผนไทย ({history.length} ครั้ง)</h2>
                   <div className="d-flex flex-column gap-2 small">
                     {history.slice(0, 5).map((h) => (
-                      <div key={h.id || h.screenDate} className="d-flex flex-wrap justify-content-between align-items-center border rounded-3 p-2">
+                      <div key={h.id || h.screenDate} className="d-flex flex-wrap justify-content-between align-items-center gap-2 border rounded-3 p-2">
                         <div>
                           <strong>{h.screenDate}</strong> • {h.cc} • {h.serviceText} ({Number(h.grandTotal || 0).toFixed(2)} บ.)
+                          {h.hosxpVn && (
+                            <span className="badge bg-light text-dark border ms-1">VN: {h.hosxpVn}</span>
+                          )}
+                          {h.closeInfo?.authenCode && (
+                            <span className="badge bg-success-subtle text-success border border-success-subtle ms-1">
+                              🔐 {h.closeInfo.authenCode}
+                            </span>
+                          )}
                         </div>
-                        <span className={`badge ${h.inHospcodeService === 'Y' ? 'bg-primary-subtle text-primary' : 'bg-warning-subtle text-warning-emphasis'}`}>
-                          {h.inHospcodeService === 'Y' ? 'ใน รพ.สต.' : 'นอกสถานที่'}
-                        </span>
+                        <div className="d-flex align-items-center gap-1 flex-wrap">
+                          {(Number(h.resultId) === 1 || h.nextAppointmentDate) && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-outline-success py-0 px-2 rounded-pill"
+                              onClick={() => handlePrintAppointmentSlip(h)}
+                            >
+                              📅 ใบนัด
+                            </button>
+                          )}
+                          <span className={`badge ${h.inHospcodeService === 'Y' ? 'bg-primary-subtle text-primary' : 'bg-warning-subtle text-warning-emphasis'}`}>
+                            {h.inHospcodeService === 'Y' ? 'ใน รพ.สต.' : 'นอกสถานที่'}
+                          </span>
+                        </div>
                       </div>
                     ))}
                   </div>

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   sameOrigin,
   isReadOnly,
@@ -11,6 +11,7 @@ import {
 } from '@/lib/server-auth';
 import { cleanCidDigits } from '@/lib/screening-2570-hosxp.mjs';
 import { loadSinglePersonHepSnapshot } from '@/lib/hep-screening-server.mjs';
+import { loadSinglePersonThaiMedSnapshot } from '@/lib/thai-med-server.mjs';
 import {
   VERIFICATION_METHODS,
   normalizeVerificationPayload,
@@ -33,6 +34,9 @@ const ERROR_MESSAGES = {
   CURRENT_DAY_HEP_REQUIRED: 'ต้องบันทึกผลแยก HBV / HCV ของวันนี้ก่อนปิดสิทธิ์',
   HEP_APPROVAL_REQUIRED: 'รายการนี้ยังไม่ได้อนุมัติผล HBV/HCV ส่ง LAN กรุณาอนุมัติผลก่อน',
   HEP_VISIT_REQUIRED: 'ยังไม่มีเลข VN จาก HOSxP (รอตัวเชื่อม LAN นำเข้า Visit ก่อนกดปิดสิทธิ์)',
+  CURRENT_DAY_THAI_MED_REQUIRED: 'ต้องบันทึกบริการแพทย์แผนไทยของวันนี้ก่อนปิดสิทธิ์',
+  THAI_MED_APPROVAL_REQUIRED: 'รายการนี้ยังไม่ได้อนุมัติส่ง LAN กรุณาอนุมัติรายการก่อน',
+  THAI_MED_VISIT_REQUIRED: 'ยังไม่มีเลข VN จาก HOSxP (รอตัวเชื่อม LAN นำเข้า Visit ก่อนกดปิดสิทธิ์)',
   MOBILE_IDENTITY_MISMATCH: 'เลขท้าย 4 หลักหรือวันเกิดไม่ตรงกับข้อมูลผู้รับบริการในฐานข้อมูล',
   PHYSICAL_CARD_ATTESTATION_REQUIRED: 'กรุณาติ๊กยืนยันว่าตรวจบัตรประชาชนตัวจริงต่อหน้าผู้รับบริการแล้ว',
 };
@@ -168,7 +172,7 @@ export async function POST(request) {
 
   const kpi = typeof body?.kpi === 'string' && body.kpi.trim() ? body.kpi.trim() : 'FOBT';
 
-  if (kpi !== 'HEP' && process.env.NHSO_AGENT_QUEUE_ENABLED === 'true') {
+  if (kpi !== 'HEP' && kpi !== 'THAI_MED' && process.env.NHSO_AGENT_QUEUE_ENABLED === 'true') {
     return authResponse({ error: 'กรุณาอ่านบัตรและยืนยันผ่านเส้นทาง Agent' }, 409);
   }
   // Deployment flag is not permission to transmit: only records staff intent.
@@ -313,6 +317,149 @@ export async function POST(request) {
           verificationMethod: verification.method,
           message:
             'รับคำสั่งเข้าคิวปิดสิทธิ์ HBV/HCV เรียบร้อยแล้ว ตัวเชื่อม LAN จะตรวจสอบ Visit และส่งปิดสิทธิ์ไปยัง สปสช.',
+        },
+        202
+      );
+    } catch {
+      return authResponse({ error: 'รับคำสั่งไม่สำเร็จ กรุณาตรวจการเชื่อมต่อแล้วลองใหม่' }, 503);
+    }
+  }
+
+  if (kpi === 'THAI_MED') {
+    const personId = typeof body?.personId === 'string' ? body.personId.trim() : '';
+    const cardCid = cleanCidDigits(body?.cardCid);
+    if (!personId || personId.length > 100 || !/^\d{13}$/.test(cardCid) || body?.confirm !== true) {
+      return authResponse({ error: 'กรุณาอ่านบัตรและตรวจรายการก่อนยืนยัน' }, 400);
+    }
+    try {
+      const user = await currentUser(token);
+      if (!user || !['staff', 'admin'].includes(user.role)) {
+        return authResponse({ error: 'เฉพาะเจ้าหน้าที่' }, 403);
+      }
+      const allowed = await dbRpc('nhso_close_allowed', {}, { token });
+      if (allowed !== true) {
+        return authResponse(
+          { error: ERROR_MESSAGES.CLOSE_PERMISSION_REQUIRED, code: 'CLOSE_PERMISSION_REQUIRED' },
+          403
+        );
+      }
+
+      const { url, key } = databaseConfig(true);
+      const mobileCheck = await verifyMobileIdentityServer({
+        url,
+        key,
+        personId,
+        cardCid,
+        verification,
+      });
+      if (!mobileCheck.ok) {
+        return authResponse(
+          { error: mobileCheck.error, code: mobileCheck.code },
+          mobileCheck.status
+        );
+      }
+
+      const snap = await loadSinglePersonThaiMedSnapshot(url, key, personId);
+      if (!snap || cleanCidDigits(snap.person.cid) !== cardCid) {
+        return authResponse(
+          { error: ERROR_MESSAGES.CARD_IDENTITY_MISMATCH, code: 'CARD_IDENTITY_MISMATCH' },
+          409
+        );
+      }
+      if (!snap.hasTodayService) {
+        return authResponse(
+          { error: ERROR_MESSAGES.CURRENT_DAY_THAI_MED_REQUIRED, code: 'CURRENT_DAY_THAI_MED_REQUIRED' },
+          409
+        );
+      }
+      if (!snap.isApproved) {
+        return authResponse(
+          { error: ERROR_MESSAGES.THAI_MED_APPROVAL_REQUIRED, code: 'THAI_MED_APPROVAL_REQUIRED' },
+          409
+        );
+      }
+      const vn = String(snap.hosxpVn || '').trim();
+      if (!snap.isImported || !vn) {
+        return authResponse(
+          { error: ERROR_MESSAGES.THAI_MED_VISIT_REQUIRED, code: 'THAI_MED_VISIT_REQUIRED' },
+          409
+        );
+      }
+
+      if (snap.intent && snap.intent.vn === vn && snap.intent.id) {
+        return authResponse(
+          {
+            id: snap.intent.id,
+            state: snap.intent.state,
+            sent: false,
+            message: 'รายการนี้อยู่ในระบบปิดสิทธิ์แพทย์แผนไทยแล้ว',
+          },
+          202
+        );
+      }
+
+      const intentId = randomUUID();
+      const nowIso = new Date().toISOString();
+      const cardCidHash = createHash('sha256').update(cardCid).digest('hex');
+      const details = {
+        intentId,
+        personId,
+        vn,
+        screenDate: snap.record.screenDate,
+        cardCidHash,
+        maskedCid: snap.person.maskedCid,
+        serviceText: snap.serviceText,
+        inHospcodeService: snap.inHospcodeService,
+        expectedAmount: snap.estimatedAmount,
+        actorId: user.userId,
+        actorUsername: user.username,
+        state: 'pending',
+        verificationMethod: verification.method,
+        requestedAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const logRes = await fetch(`${url}/rest/v1/activity_logs`, {
+        method: 'POST',
+        headers: {
+          apikey: key,
+          Authorization: `Bearer ${key}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify([
+          {
+            user_id: user.userId || null,
+            username: user.username || 'staff',
+            action: 'THAI_MED_CLOSE_INTENT',
+            target_id: personId,
+            details: JSON.stringify(details),
+          },
+        ]),
+        signal: AbortSignal.timeout(15000),
+      });
+
+      if (!logRes.ok) {
+        return authResponse({ error: 'รับคำสั่งไม่สำเร็จ กรุณาลองใหม่' }, 503);
+      }
+
+      await recordCloseIdentityAudit(url, key, {
+        user,
+        kpi: 'THAI_MED',
+        intentId,
+        vn,
+        personId,
+        cardCid,
+        verification,
+      });
+
+      return authResponse(
+        {
+          id: intentId,
+          state: 'pending',
+          sent: false,
+          verificationMethod: verification.method,
+          message:
+            'รับคำสั่งเข้าคิวปิดสิทธิ์แพทย์แผนไทยเรียบร้อยแล้ว ตัวเชื่อม LAN จะตรวจสอบ Visit และส่งปิดสิทธิ์ไปยัง สปสช.',
         },
         202
       );

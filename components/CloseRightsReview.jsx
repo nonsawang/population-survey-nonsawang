@@ -158,7 +158,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
   }, [person?.personId, kpi]);
 
   useEffect(() => {
-    if (person?.personId && (kpi === 'FOBT' || kpi === 'HEP')) {
+    if (person?.personId && (kpi === 'FOBT' || kpi === 'HEP' || kpi === 'THAI_MED')) {
       checkReadiness();
     }
   }, [person?.personId, kpi, saved, checkReadiness]);
@@ -241,10 +241,34 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
     if (preparingHosxp || busy) return;
     if (kpi === 'FOBT' && !detail?.historyId) return;
     if (kpi === 'HEP' && (!person?.personId || !detail?.hasTodayHep)) return;
+    if (kpi === 'THAI_MED' && (!person?.personId || !detail?.hasTodayService)) return;
 
     setPreparingHosxp(true);
     setMessage('');
     try {
+      if (kpi === 'THAI_MED') {
+        const res = await fetch('/api/thai-med', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'approve',
+            personId: person.personId,
+            screenDate: detail.screenDate || detail.today,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data?.ok) {
+          throw new Error(data?.error || 'อนุมัติบริการแพทย์แผนไทยส่ง LAN ไม่สำเร็จ');
+        }
+        setMessage('อนุมัติบริการแพทย์แผนไทยส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว ระบบกำลังเช็กเลข VN ให้อัตโนมัติทุก 5 วินาที…');
+        setAutoPollPaused(false);
+        setAutoPollRound(0);
+        await checkReadiness();
+        return;
+      }
+
       if (kpi === 'HEP') {
         const res = await fetch('/api/hep-screening', {
           method: 'POST',
@@ -526,13 +550,18 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
     ? INTENT_STATE_LABELS[intent.state] || { badge: 'text-bg-secondary', text: intent.state }
     : null;
   const isHep = kpi === 'HEP';
+  const isThaiMed = kpi === 'THAI_MED';
   const effectiveSatang = isHep
     ? detail?.estimatedAmount
       ? detail.estimatedAmount * 100
       : price?.totalSatang || 0
+    : isThaiMed
+    ? detail?.estimatedAmount > 0
+      ? Math.round(Number(detail.estimatedAmount) * 100)
+      : price?.defaultSatang || 0
     : price?.totalSatang || 0;
   const effectiveBahtText = effectiveSatang > 0 ? `${(effectiveSatang / 100).toFixed(2)} บาท` : 'ยังไม่ได้กำหนด';
-  const kpiShortLabel = isHep ? 'HBV/HCV' : 'FIT';
+  const kpiShortLabel = isHep ? 'HBV/HCV' : isThaiMed ? 'แพทย์แผนไทย' : 'FIT';
   const cleanCid13Count = cleanCidDigits(mobileCid13).length;
 
   if (readiness?.transport === 'agent') {
@@ -601,7 +630,65 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
               {detail.vn && <span className="badge bg-primary">VN: {detail.vn}</span>}
             </div>
 
-            {isHep ? (
+            {isThaiMed ? (
+              <>
+                <ul className="list-unstyled mb-0">
+                  <li className="mb-1">
+                    <i
+                      className={`fa-solid ${
+                        detail.hasTodayService ? 'fa-circle-check text-success' : 'fa-circle-xmark text-danger'
+                      } me-2`}
+                    />
+                    1. บันทึกบริการแพทย์แผนไทยวันนี้ ({detail.today}):{' '}
+                    <strong>
+                      {detail.hasTodayService
+                        ? `บันทึกแล้ว (${detail.serviceText || detail.cc || 'พร้อม'})`
+                        : 'ยังไม่ได้บันทึกบริการของวันนี้'}
+                    </strong>
+                  </li>
+                  <li className="mb-1">
+                    <i
+                      className={`fa-solid ${
+                        detail.isApproved ? 'fa-circle-check text-success' : 'fa-clock text-warning'
+                      } me-2`}
+                    />
+                    2. อนุมัติส่ง LAN: <strong>{detail.isApproved ? 'อนุมัติแล้ว' : 'รออนุมัติส่ง LAN'}</strong>
+                  </li>
+                  <li>
+                    <i
+                      className={`fa-solid ${
+                        detail.isImported ? 'fa-circle-check text-success' : 'fa-clock text-warning'
+                      } me-2`}
+                    />
+                    3. ตัวเชื่อม LAN สร้าง Visit ใน HOSxP:{' '}
+                    <strong>
+                      {detail.isImported
+                        ? `นำเข้าสำเร็จ (VN: ${detail.vn}${
+                            detail.estimatedAmount > 0
+                              ? ` • ${Number(detail.estimatedAmount).toFixed(2)} บ.`
+                              : ''
+                          })`
+                        : 'รอตัวเชื่อม LAN นำเข้า HOSxP'}
+                    </strong>
+                  </li>
+                </ul>
+
+                {detail.hasTodayService && !detail.isApproved && (
+                  <div className="mt-2 pt-2 border-top">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-warning fw-bold w-100"
+                      disabled={preparingHosxp || busy}
+                      onClick={quickApproveAndPrepare}
+                    >
+                      {preparingHosxp
+                        ? 'กำลังอนุมัติส่งเข้าคิว LAN…'
+                        : '⚡ อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที'}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : isHep ? (
               <>
                 <ul className="list-unstyled mb-0">
                   <li className="mb-1">
@@ -1066,13 +1153,15 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
               <dl className="row small mb-0">
                 <dt className="col-7">ค่าบริการรวมต่อคน</dt>
                 <dd className="col-5 text-end fw-bold">{effectiveBahtText}</dd>
-                <dt className="col-7">ยอดที่เบิกได้ (PP)</dt>
+                <dt className="col-7">{isThaiMed ? 'ยอดที่เบิกได้ตามสิทธิ' : 'ยอดที่เบิกได้ (PP)'}</dt>
                 <dd className="col-5 text-end">{effectiveSatang > 0 ? effectiveBahtText : 'รอตรวจสิทธิ'}</dd>
                 <dt className="col-7">ยอดที่ผู้ป่วยต้องชำระ</dt>
                 <dd className="col-5 text-end">0.00 บาท</dd>
               </dl>
               <p className="small text-muted mb-0">
-                {isHep
+                {isThaiMed
+                  ? `รหัสบริการ PG0060001 (${effectiveBahtText}) ตัวเชื่อม LAN จะตรวจสอบสิทธิจริงใน HOSxP (ovst.pttype) และยอดรวมหัตถการ+ยาสมุนไพรก่อนยิง API สปสช.`
+                  : isHep
                   ? `รหัสบริการ PG0060001 (${effectiveBahtText}${
                       detail?.writtenViruses?.length ? ` สำหรับ ${detail.writtenViruses.join(' + ')}` : ''
                     }) ตัวเชื่อม LAN จะตรวจสอบยอดจริงใน HOSxP ก่อนยิง API สปสช.`

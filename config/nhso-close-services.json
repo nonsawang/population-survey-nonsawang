@@ -15,6 +15,13 @@
       "code": "PG0060001",
       "reference": "HOSxP nhso_confirm_privilege verified live (3905559/3905560, PP)",
       "verifiedBy": "vhv344108"
+    },
+    "THAI_MED": {
+      "enabled": true,
+      "api": "nhso-claim-detail",
+      "code": "PG0060001",
+      "reference": "HOSxP nhso_confirm_privilege verified live (health_med_service VNs 691225132222/691225131009/691225100545/691225090921)",
+      "verifiedBy": "vhv344108"
     }
   }
 }
