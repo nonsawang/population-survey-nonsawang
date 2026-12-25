@@ -44,6 +44,7 @@ export default function TopBar() {
         ['/tracking', 'ติดตามงานสำรวจ', 'fa-list-check'],
         ['/screening', 'คัดกรองรายบุคคล', 'fa-heart-pulse'],
         ['/dental', 'ตรวจฟัน', 'fa-tooth'],
+        ['/thai-med', 'แพทย์แผนไทย', 'fa-leaf'],
         ['/map', 'แผนที่', 'fa-map-location-dot'],
         ['/dashboard', 'ภาพรวม', 'fa-chart-pie'],
         ['/vhv-guide', 'คู่มือ อสม.', 'fa-circle-play'],
