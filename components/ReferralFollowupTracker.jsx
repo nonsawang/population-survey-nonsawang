@@ -32,6 +32,7 @@ export default function ReferralFollowupTracker({ user }) {
   const [editingRow, setEditingRow] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [savingEdit, setSavingEdit] = useState(false);
+  const [busyReferKey, setBusyReferKey] = useState('');
   const [referralRow, setReferralRow] = useState(null);
 
   const canMutate = user && ['admin', 'staff'].includes(user.role);
@@ -139,6 +140,39 @@ export default function ReferralFollowupTracker({ user }) {
       setError(err?.message || 'บันทึกผลการติดตามไม่สำเร็จ');
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const submitHosxpReferout = async (row, action) => {
+    if (!canMutate || busyReferKey) return;
+    setBusyReferKey(row.key);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/screening-referral', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          personId: row.personId,
+          type: row.type,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.ok) {
+        throw new Error(json?.error || 'ส่งคำสั่ง referout ไม่สำเร็จ');
+      }
+      setNotice(
+        action === 'approve_hosxp_referout'
+          ? `อนุมัติส่ง referout ของ ${row.fullname} เข้าคิว LAN เรียบร้อยแล้ว`
+          : `ยกเลิกคิว referout ของ ${row.fullname} แล้ว`
+      );
+      await loadTracker();
+    } catch (err) {
+      setError(err?.message || 'ส่งคำสั่ง referout ไม่สำเร็จ');
+    } finally {
+      setBusyReferKey('');
     }
   };
 
@@ -438,6 +472,25 @@ export default function ReferralFollowupTracker({ user }) {
                             {row.treatmentNote}
                           </div>
                         )}
+                        {row.hosxpRefer?.status === 'synced' && (
+                          <div className="mt-1">
+                            <span className="badge bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '.68rem' }}>
+                              ✔️ ลง referout แล้ว (เลข #{row.hosxpRefer.referNumber || row.hosxpRefer.referoutId})
+                            </span>
+                          </div>
+                        )}
+                        {row.hosxpRefer?.status === 'approved' && (
+                          <div className="mt-1">
+                            <span className="badge bg-primary-subtle text-primary border border-primary-subtle" style={{ fontSize: '.68rem' }}>
+                              🚀 รอ LAN เขียน referout
+                            </span>
+                          </div>
+                        )}
+                        {row.hosxpRefer?.status === 'failed' && (
+                          <div className="text-danger mt-1" style={{ fontSize: '.7rem' }}>
+                            ⚠️ ส่ง referout ไม่สำเร็จ: {row.hosxpRefer.error || row.hosxpRefer.code}
+                          </div>
+                        )}
                       </td>
 
                       <td className="text-end">
@@ -458,6 +511,30 @@ export default function ReferralFollowupTracker({ user }) {
                               >
                                 📄 ออกใบนัด A4
                               </button>
+                              {row.hosxpRefer?.status === 'approved' ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-secondary rounded-pill"
+                                  disabled={busyReferKey === row.key}
+                                  onClick={() => submitHosxpReferout(row, 'cancel_hosxp_referout')}
+                                >
+                                  ↩ ยกเลิกคิว referout
+                                </button>
+                              ) : row.hosxpRefer?.status !== 'synced' ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline-success rounded-pill fw-semibold"
+                                  disabled={busyReferKey === row.key || row.personId.startsWith('P-')}
+                                  title={
+                                    row.personId.startsWith('P-')
+                                      ? 'ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อน'
+                                      : 'อนุมัติให้เครื่อง LAN เขียนตาราง referout (43 แฟ้ม REFER_HISTORY)'
+                                  }
+                                  onClick={() => submitHosxpReferout(row, 'approve_hosxp_referout')}
+                                >
+                                  {busyReferKey === row.key ? 'กำลังส่ง…' : '🚀 ส่งเข้า HOSxP (referout)'}
+                                </button>
+                              ) : null}
                             </>
                           )}
                         </div>
@@ -493,6 +570,21 @@ export default function ReferralFollowupTracker({ user }) {
             </button>
           </div>
         )}
+
+        <details className="mt-3 border rounded-3 bg-light px-3 py-2 small">
+          <summary className="fw-bold text-primary" style={{ cursor: 'pointer' }}>
+            💻 ระยะที่ 3: เชื่อมลงตาราง referout ของ HOSxP (43 แฟ้ม REFER_HISTORY)
+          </summary>
+          <div className="mt-2 text-dark">
+            <p className="mb-2 text-muted">
+              เมื่อกด <strong>🚀 ส่งเข้า HOSxP (referout)</strong> ตัวรันอัตโนมัติบนเครื่อง LAN จะผูกใบส่งตัวเข้ากับ VN ของ Visit FIT/HBV-HCV ไปยัง <strong>10708 โรงพยาบาลร้อยเอ็ด</strong> (ใช้ <code>rfrcs=1</code>, <code>refer_cause=2</code>, <code>update_moph_phr=Y</code>) โดยต้องติดตั้งตาราง <code>survey_referout_import_ledger</code> ใน HOSxP ก่อนครั้งแรก
+            </p>
+            <div className="mb-1 fw-semibold">ตรวจ Catalog, Serial และ Ledger (Read-Only Preflight):</div>
+            <pre className="bg-white border rounded p-2 mb-0" style={{ fontSize: '.75rem' }}>
+              node scripts/hosxp-referout-preflight.cjs
+            </pre>
+          </div>
+        </details>
       </div>
 
       {/* Follow-up Edit Modal */}

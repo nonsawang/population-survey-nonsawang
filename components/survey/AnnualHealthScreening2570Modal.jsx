@@ -42,7 +42,7 @@ function SectionShell({ no, title, targetText, applicable, showAll, codeBadge, a
       style={{ borderRadius: 14 }}
     >
       <div
-        className="card-header d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 px-3"
+        className="card-header d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 px-2 px-md-3"
         style={{ background: applicable ? '#f0f7ff' : '#f8fafc', borderRadius: '14px 14px 0 0' }}
       >
         <div className="d-flex align-items-center gap-2 flex-wrap">
@@ -75,7 +75,7 @@ function SectionShell({ no, title, targetText, applicable, showAll, codeBadge, a
           )}
         </div>
       </div>
-      <div className="card-body p-3">{children}</div>
+      <div className="card-body p-2 p-md-3">{children}</div>
     </div>
   );
 }
@@ -318,6 +318,7 @@ export default function AnnualHealthScreening2570Modal({
   const readOnlyUser = user?.role === 'manager';
   const [activeTab, setActiveTab] = useState('general');
   const [showAll22, setShowAll22] = useState(false);
+  const [showSecondBp, setShowSecondBp] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -430,6 +431,10 @@ export default function AnnualHealthScreening2570Modal({
   );
   const profile = evaluation.profile;
   const targets = evaluation.targets;
+  const isSecondBpVisible =
+    showSecondBp ||
+    evaluation.bpInfo.needsSecond ||
+    Boolean(formData.s2.sbp2 || formData.s2.dbp2 || formData.s2.pulse2);
 
   const visibleTabs = useMemo(() => {
     if (profile.age >= 60 || showAll22) return TABS;
@@ -1011,48 +1016,61 @@ export default function AnnualHealthScreening2570Modal({
                   applicable={targets.s1_anthropometry}
                   showAll={showAll22}
                 >
-                  <div className="row g-3 align-items-end">
-                    <div className="col-6 col-md-3">
-                      <label className="form-label fw-bold small">น้ำหนัก (กก.)</label>
+                  <div className="row g-2 align-items-end">
+                    <div className="col-4">
+                      <label className="form-label fw-bold mb-1 d-block text-center" style={{ fontSize: '.78rem' }}>
+                        น้ำหนัก <span className="text-muted fw-normal">(กก.)</span>
+                      </label>
                       <input
                         type="number"
                         inputMode="decimal"
+                        enterKeyHint="next"
                         step="0.1"
-                        className="form-control form-control-lg"
-                        placeholder="เช่น 60"
+                        className="form-control s2570-num-input"
+                        placeholder="60"
                         value={formData.s1.weightKg}
                         onChange={(e) => updateSection('s1', { weightKg: e.target.value })}
                       />
                     </div>
-                    <div className="col-6 col-md-3">
-                      <label className="form-label fw-bold small">ส่วนสูง (ซม.)</label>
+                    <div className="col-4">
+                      <label className="form-label fw-bold mb-1 d-block text-center" style={{ fontSize: '.78rem' }}>
+                        ส่วนสูง <span className="text-muted fw-normal">(ซม.)</span>
+                      </label>
                       <input
                         type="number"
                         inputMode="decimal"
+                        enterKeyHint="next"
                         step="0.1"
-                        className="form-control form-control-lg"
-                        placeholder="เช่น 165"
+                        className="form-control s2570-num-input"
+                        placeholder="165"
                         value={formData.s1.heightCm}
                         onChange={(e) => updateSection('s1', { heightCm: e.target.value })}
                       />
                     </div>
-                    <div className="col-6 col-md-3">
-                      <label className="form-label fw-bold small">รอบเอว (ซม.)</label>
+                    <div className="col-4">
+                      <label className="form-label fw-bold mb-1 d-block text-center" style={{ fontSize: '.78rem' }}>
+                        รอบเอว <span className="text-muted fw-normal">(ซม.)</span>
+                      </label>
                       <input
                         type="number"
                         inputMode="decimal"
+                        enterKeyHint="next"
                         step="0.1"
-                        className="form-control form-control-lg"
-                        placeholder="เช่น 82"
+                        className="form-control s2570-num-input"
+                        placeholder="82"
                         value={formData.s1.waistCm}
                         onChange={(e) => updateSection('s1', { waistCm: e.target.value })}
                       />
                     </div>
-                    <div className="col-6 col-md-3">
-                      <div className={`p-2 rounded-3 text-center ${LEVEL_BADGE[evaluation.bmiInfo.level]}`}>
-                        <div className="small">BMI อัตโนมัติ</div>
-                        <div className="fs-5 fw-bold">{evaluation.bmi ?? '-'}</div>
-                        <div className="small">{evaluation.bmiInfo.label}</div>
+                    <div className="col-12">
+                      <div
+                        className={`p-2 px-3 rounded-3 d-flex flex-wrap align-items-center justify-content-between gap-2 ${LEVEL_BADGE[evaluation.bmiInfo.level]}`}
+                      >
+                        <div className="d-flex align-items-baseline gap-2">
+                          <span className="small fw-semibold">BMI อัตโนมัติ:</span>
+                          <span className="fs-5 fw-bold">{evaluation.bmi ?? '-'}</span>
+                        </div>
+                        <div className="small fw-bold text-wrap">{evaluation.bmiInfo.label}</div>
                       </div>
                     </div>
                   </div>
@@ -1066,75 +1084,128 @@ export default function AnnualHealthScreening2570Modal({
                   applicable={targets.s2_blood_pressure}
                   showAll={showAll22}
                 >
-                  <div className="row g-3">
-                    <div className="col-md-6">
-                      <div className="fw-bold small mb-1">วัดครั้งที่ 1</div>
-                      <div className="input-group input-group-lg">
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          className="form-control"
-                          placeholder="ตัวบน (SBP)"
-                          value={formData.s2.sbp1}
-                          onChange={(e) => updateSection('s2', { sbp1: e.target.value })}
-                        />
-                        <span className="input-group-text">/</span>
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          className="form-control"
-                          placeholder="ตัวล่าง (DBP)"
-                          value={formData.s2.dbp1}
-                          onChange={(e) => updateSection('s2', { dbp1: e.target.value })}
-                        />
-                        <span className="input-group-text">P</span>
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          className="form-control"
-                          placeholder="ชีพจร"
-                          aria-label="ชีพจร ครั้งที่ 1 (ครั้ง/นาที)"
-                          value={formData.s2.pulse1 || ''}
-                          onChange={(e) => updateSection('s2', { pulse1: e.target.value })}
-                        />
+                  <div className="row g-2">
+                    <div className={isSecondBpVisible ? 'col-12 col-md-6' : 'col-12'}>
+                      <div className="border rounded-3 p-2 bg-light">
+                        <div className="fw-bold small mb-2">วัดครั้งที่ 1</div>
+                        <div className="row g-2">
+                          <div className="col-4">
+                            <label className="form-label text-muted fw-semibold mb-1 d-block text-center" style={{ fontSize: '.74rem' }}>
+                              ตัวบน (SBP)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              enterKeyHint="next"
+                              className="form-control s2570-num-input"
+                              placeholder="120"
+                              value={formData.s2.sbp1}
+                              onChange={(e) => updateSection('s2', { sbp1: e.target.value })}
+                            />
+                          </div>
+                          <div className="col-4">
+                            <label className="form-label text-muted fw-semibold mb-1 d-block text-center" style={{ fontSize: '.74rem' }}>
+                              ตัวล่าง (DBP)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              enterKeyHint="next"
+                              className="form-control s2570-num-input"
+                              placeholder="80"
+                              value={formData.s2.dbp1}
+                              onChange={(e) => updateSection('s2', { dbp1: e.target.value })}
+                            />
+                          </div>
+                          <div className="col-4">
+                            <label className="form-label text-muted fw-semibold mb-1 d-block text-center" style={{ fontSize: '.74rem' }}>
+                              ชีพจร (P)
+                            </label>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              enterKeyHint="next"
+                              className="form-control s2570-num-input"
+                              placeholder="72"
+                              aria-label="ชีพจร ครั้งที่ 1 (ครั้ง/นาที)"
+                              value={formData.s2.pulse1 || ''}
+                              onChange={(e) => updateSection('s2', { pulse1: e.target.value })}
+                            />
+                          </div>
+                        </div>
                       </div>
                     </div>
-                    <div className="col-md-6">
-                      <div className="fw-bold small mb-1">
-                        วัดครั้งที่ 2 {evaluation.bpInfo.needsSecond && <span className="text-danger">(แนะนำวัดซ้ำเนื่องจาก &gt; 140/90)</span>}
+
+                    {isSecondBpVisible ? (
+                      <div className="col-12 col-md-6">
+                        <div className="border rounded-3 p-2 bg-light">
+                          <div className="fw-bold small mb-2">
+                            วัดครั้งที่ 2{' '}
+                            {evaluation.bpInfo.needsSecond && (
+                              <span className="text-danger">(แนะนำวัดซ้ำเนื่องจาก &gt; 140/90)</span>
+                            )}
+                          </div>
+                          <div className="row g-2">
+                            <div className="col-4">
+                              <label className="form-label text-muted fw-semibold mb-1 d-block text-center" style={{ fontSize: '.74rem' }}>
+                                ตัวบน (SBP)
+                              </label>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                enterKeyHint="next"
+                                className="form-control s2570-num-input"
+                                placeholder="120"
+                                value={formData.s2.sbp2}
+                                onChange={(e) => updateSection('s2', { sbp2: e.target.value })}
+                              />
+                            </div>
+                            <div className="col-4">
+                              <label className="form-label text-muted fw-semibold mb-1 d-block text-center" style={{ fontSize: '.74rem' }}>
+                                ตัวล่าง (DBP)
+                              </label>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                enterKeyHint="next"
+                                className="form-control s2570-num-input"
+                                placeholder="80"
+                                value={formData.s2.dbp2}
+                                onChange={(e) => updateSection('s2', { dbp2: e.target.value })}
+                              />
+                            </div>
+                            <div className="col-4">
+                              <label className="form-label text-muted fw-semibold mb-1 d-block text-center" style={{ fontSize: '.74rem' }}>
+                                ชีพจร (P)
+                              </label>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                enterKeyHint="next"
+                                className="form-control s2570-num-input"
+                                placeholder="72"
+                                aria-label="ชีพจร ครั้งที่ 2 (ครั้ง/นาที)"
+                                value={formData.s2.pulse2 || ''}
+                                onChange={(e) => updateSection('s2', { pulse2: e.target.value })}
+                              />
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                      <div className="input-group input-group-lg">
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          className="form-control"
-                          placeholder="ตัวบน (SBP)"
-                          value={formData.s2.sbp2}
-                          onChange={(e) => updateSection('s2', { sbp2: e.target.value })}
-                        />
-                        <span className="input-group-text">/</span>
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          className="form-control"
-                          placeholder="ตัวล่าง (DBP)"
-                          value={formData.s2.dbp2}
-                          onChange={(e) => updateSection('s2', { dbp2: e.target.value })}
-                        />
-                        <span className="input-group-text">P</span>
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          className="form-control"
-                          placeholder="ชีพจร"
-                          aria-label="ชีพจร ครั้งที่ 2 (ครั้ง/นาที)"
-                          value={formData.s2.pulse2 || ''}
-                          onChange={(e) => updateSection('s2', { pulse2: e.target.value })}
-                        />
+                    ) : (
+                      <div className="col-12">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-secondary w-100 rounded-3 fw-semibold"
+                          style={{ minHeight: 38 }}
+                          onClick={() => setShowSecondBp(true)}
+                        >
+                          + เพิ่มผลวัดความดันครั้งที่ 2 (ถ้าต้องการ)
+                        </button>
                       </div>
-                    </div>
+                    )}
                   </div>
-                  <div className={`mt-2 badge px-3 py-2 ${LEVEL_BADGE[evaluation.bpInfo.level]}`}>
+                  <div className={`mt-2 rounded-3 px-3 py-2 small fw-bold text-wrap ${LEVEL_BADGE[evaluation.bpInfo.level]}`}>
                     ผลความดัน: {evaluation.bpInfo.label}
                   </div>
                 </SectionShell>
@@ -1147,38 +1218,51 @@ export default function AnnualHealthScreening2570Modal({
                   applicable={targets.s3_diabetes}
                   showAll={showAll22}
                 >
-                  <div className="row g-3 align-items-center">
-                    <div className="col-md-6 d-flex flex-wrap gap-2">
-                      <ChoiceButton
-                        active={formData.s3.fastingType === 'fasting'}
-                        onClick={() => updateSection('s3', { fastingType: 'fasting' })}
+                  <div className="row g-2 align-items-center">
+                    <div className="col-12 col-md-6">
+                      <div
+                        className="d-grid gap-2"
+                        style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}
                       >
-                        ก่อนอาหาร (งด 6–8 ชม.)
-                      </ChoiceButton>
-                      <ChoiceButton
-                        active={formData.s3.fastingType === 'postprandial'}
-                        onClick={() => updateSection('s3', { fastingType: 'postprandial' })}
-                      >
-                        หลังอาหาร
-                      </ChoiceButton>
+                        <ChoiceButton
+                          active={formData.s3.fastingType === 'fasting'}
+                          onClick={() => updateSection('s3', { fastingType: 'fasting' })}
+                          className="px-2"
+                        >
+                          ก่อนอาหาร (งด 6–8 ชม.)
+                        </ChoiceButton>
+                        <ChoiceButton
+                          active={formData.s3.fastingType === 'postprandial'}
+                          onClick={() => updateSection('s3', { fastingType: 'postprandial' })}
+                          className="px-2"
+                        >
+                          หลังอาหาร
+                        </ChoiceButton>
+                      </div>
                     </div>
-                    <div className="col-md-3">
-                      <div className="input-group input-group-lg">
+                    <div className="col-12 col-sm-6 col-md-3">
+                      <div className="input-group">
                         <input
                           type="number"
                           inputMode="decimal"
-                          className="form-control"
-                          placeholder="ค่าน้ำตาล"
+                          enterKeyHint="next"
+                          className="form-control s2570-num-input"
+                          placeholder="เช่น 95"
+                          aria-label="ค่าน้ำตาลในเลือด (mg/dL)"
                           value={formData.s3.dtxMgDl}
                           onChange={(e) => updateSection('s3', { dtxMgDl: e.target.value })}
                         />
-                        <span className="input-group-text">mg/dL</span>
+                        <span className="input-group-text fw-semibold px-2" style={{ fontSize: '.82rem' }}>
+                          mg/dL
+                        </span>
                       </div>
                     </div>
-                    <div className="col-md-3">
-                      <span className={`badge px-3 py-2 w-100 ${LEVEL_BADGE[evaluation.sugarInfo.level]}`}>
+                    <div className="col-12 col-sm-6 col-md-3">
+                      <div
+                        className={`rounded-3 px-3 py-2 small fw-bold text-center text-wrap ${LEVEL_BADGE[evaluation.sugarInfo.level]}`}
+                      >
                         {evaluation.sugarInfo.label}
-                      </span>
+                      </div>
                     </div>
                   </div>
                 </SectionShell>

@@ -95,6 +95,10 @@ async function run(config,optionsFile){
    try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-new-person-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.newPersonLimit)||5))}));}
    catch{report.new_person_error=true;}
   }
+  if(opt.referoutEnabled!==false){
+   try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-referout-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.referoutLimit)||5))}));}
+   catch{report.referout_error=true;}
+  }
   return report;
  }finally{await db.end();}
 }

@@ -10,6 +10,7 @@ import {
 import {
   REFERRAL_STAGE_MAP,
   generateReferralRefNo,
+  maskCidForReferralAudit,
   buildReferralAuditDetails,
   buildReferralFollowupAuditDetails,
   buildReferralTrackerRow,
@@ -126,6 +127,7 @@ async function handleTrackerGet(request, url, headers) {
     annualRes,
     issuedRes,
     followupRes,
+    referSyncRes,
   ] = await Promise.all([
     fetchAllPages(
       url,
@@ -172,6 +174,13 @@ async function handleTrackerGet(request, url, headers) {
     fetchAllPages(
       url,
       '/rest/v1/activity_logs?action=eq.SCREENING_REFERRAL_FOLLOWUP&select=target_id,username,details,created_at&order=created_at.desc,id.desc',
+      headers,
+      1000,
+      4
+    ),
+    fetchAllPages(
+      url,
+      '/rest/v1/activity_logs?action=eq.SCREENING_REFERRAL_HOSXP_SYNC&select=target_id,username,details,created_at&order=created_at.desc,id.desc',
       headers,
       1000,
       4
@@ -290,28 +299,30 @@ async function handleTrackerGet(request, url, headers) {
 
   const issuedMap = buildLatestByTypePerson(issuedRes.rows);
   const followupMap = buildLatestByTypePerson(followupRes.rows);
+  const referSyncMap = buildLatestByTypePerson(referSyncRes.rows);
   const todayIso = currentBangkokTodayIso();
 
   const allRows = [];
   for (const [pid, fit] of positiveFitMap.entries()) {
     const person = popById.get(pid) || { person_id: pid };
     const k = `FIT:${pid}`;
-    allRows.push(
-      buildReferralTrackerRow({
+    allRows.push({
+      ...buildReferralTrackerRow({
         type: 'FIT',
         person,
         screenDate: fit.screenDate,
         issuedLog: issuedMap.get(k) || null,
         followupLog: followupMap.get(k) || null,
         todayIso,
-      })
-    );
+      }),
+      hosxpRefer: referSyncMap.get(k) || null,
+    });
   }
   for (const [pid, hep] of positiveHepMap.entries()) {
     const person = popById.get(pid) || { person_id: pid };
     const k = `HEP:${pid}`;
-    allRows.push(
-      buildReferralTrackerRow({
+    allRows.push({
+      ...buildReferralTrackerRow({
         type: 'HEP',
         person,
         screenDate: hep.screenDate,
@@ -320,8 +331,9 @@ async function handleTrackerGet(request, url, headers) {
         issuedLog: issuedMap.get(k) || null,
         followupLog: followupMap.get(k) || null,
         todayIso,
-      })
-    );
+      }),
+      hosxpRefer: referSyncMap.get(k) || null,
+    });
   }
 
   const summary = {
@@ -553,6 +565,59 @@ export async function POST(request) {
       });
 
       return authResponse({ ok: true, followup });
+    }
+
+    if (action === 'approve_hosxp_referout') {
+      if (personId.startsWith('P-')) {
+        return authResponse(
+          { error: 'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อนส่ง referout' },
+          400
+        );
+      }
+      const details = {
+        type,
+        status: 'approved',
+        approvedBy: user.displayName || user.username || 'staff',
+        approvedAt: new Date().toISOString(),
+        maskedCid: maskCidForReferralAudit(popRow?.cid || ''),
+      };
+      await fetchJson(`${url}/rest/v1/activity_logs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify([
+          {
+            user_id: user.userId || null,
+            username: user.username || 'staff',
+            action: 'SCREENING_REFERRAL_HOSXP_SYNC',
+            target_id: personId,
+            details: JSON.stringify(details),
+          },
+        ]),
+      });
+      return authResponse({ ok: true, hosxpRefer: details });
+    }
+
+    if (action === 'cancel_hosxp_referout') {
+      const details = {
+        type,
+        status: 'cancelled',
+        cancelledBy: user.displayName || user.username || 'staff',
+        cancelledAt: new Date().toISOString(),
+      };
+      await fetchJson(`${url}/rest/v1/activity_logs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify([
+          {
+            user_id: user.userId || null,
+            username: user.username || 'staff',
+            action: 'SCREENING_REFERRAL_HOSXP_SYNC',
+            target_id: personId,
+            details: JSON.stringify(details),
+          },
+        ]),
+      });
+      return authResponse({ ok: true, hosxpRefer: details });
     }
 
     return authResponse({ error: 'ไม่รองรับคำสั่งนี้' }, 400);

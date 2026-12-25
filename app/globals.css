@@ -485,3 +485,19 @@ body { background-color: var(--bg); font-family: 'Sarabun', sans-serif; }
     padding: 8px 12px calc(8px + env(safe-area-inset-bottom)) !important;
   }
 }
+
+.s2570-num-input {
+  font-size: 16px;
+  min-height: 46px;
+  font-weight: 700;
+  text-align: center;
+  padding-left: 6px;
+  padding-right: 6px;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.s2570-num-input::-webkit-outer-spin-button,
+.s2570-num-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
