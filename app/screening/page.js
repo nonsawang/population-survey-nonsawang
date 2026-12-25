@@ -14,6 +14,7 @@ import HosxpLookupModal from '@/components/HosxpLookupModal';
 import TopBar from '@/components/TopBar';
 import CloseRightsReview from '@/components/CloseRightsReview';
 import AnnualHealthScreening2570Modal from '@/components/survey/AnnualHealthScreening2570Modal';
+import ScreeningReferralModal from '@/components/ScreeningReferralModal';
 import GuidedTour from '@/components/GuidedTour';
 import { GUIDED_TOURS } from '@/lib/guided-tour-config.mjs';
 
@@ -35,6 +36,7 @@ export default function ScreeningPage() {
   const [hosxpLookupCid, setHosxpLookupCid] = useState('');
   const [currentKPI, setCurrentKPI] = useState('ANNUAL2570');
   const [annualModalPerson, setAnnualModalPerson] = useState(null);
+  const [referralModal, setReferralModal] = useState(null);
   const [annualQuery, setAnnualQuery] = useState('');
   const [annualMoo, setAnnualMoo] = useState('');
   const [annualFilter, setAnnualFilter] = useState('all');
@@ -1052,14 +1054,57 @@ export default function ScreeningPage() {
                           )}
 
                           {(hepHbv === 'positive' || hepHcv === 'positive') && (
-                            <div className="alert alert-danger py-2 px-3 small mt-2 mb-0" role="alert">
-                              ⚠️ พบผลบวก — ต้องส่งต่อ / นัดเจาะตรวจยืนยัน Viral Load ตามแนวทางรักษา
+                            <div className="alert alert-danger py-2 px-3 small mt-2 mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert">
+                              <span>⚠️ พบผลบวก — ต้องส่งต่อ / นัดเจาะตรวจยืนยัน Viral Load ตามแนวทางรักษา</span>
+                              {['staff', 'admin'].includes(user.role) && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-danger fw-bold rounded-pill px-3"
+                                  onClick={() =>
+                                    setReferralModal({
+                                      type: 'HEP',
+                                      person: {
+                                        ...selected,
+                                        fullname: selected.name,
+                                        screenDate,
+                                        hbvResult: hepHbv,
+                                        hcvResult: hepHcv,
+                                      },
+                                    })
+                                  }
+                                >
+                                  📄 ออกใบนัดคลินิกไวรัสตับ (A4)
+                                </button>
+                              )}
                             </div>
                           )}
                         </div>
                       ) : (
                         <div className="col-md-6">
                           <fieldset disabled={saving}><legend className="form-label fw-bold fs-6">ผลการคัดกรอง *</legend><div className="screening-result-options">{(currentKPI==='CHILD'?['สมวัย','ไม่สมวัย']:['ปกติ','ผิดปกติ']).map((value,index)=><label key={value} className={result===value?'screening-result-option is-selected':'screening-result-option'}><input type="radio" name="screening-result" value={value} checked={result===value} onChange={()=>{setResult(value);setSaveMessage('');setSaveOk(false);}}/><span>{index===0?'✓':'!'} {value}</span></label>)}</div></fieldset>
+                          {currentKPI === 'FOBT' && result === 'ผิดปกติ' && (
+                            <div className="alert alert-danger py-2 px-3 small mt-2 mb-0 d-flex flex-wrap align-items-center justify-content-between gap-2" role="alert">
+                              <span>⚠️ FIT Test Positive — ตามนัดประเมินส่องกล้องลำไส้ใหญ่</span>
+                              {['staff', 'admin'].includes(user.role) && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-danger fw-bold rounded-pill px-3"
+                                  onClick={() =>
+                                    setReferralModal({
+                                      type: 'FIT',
+                                      person: {
+                                        ...selected,
+                                        fullname: selected.name,
+                                        screenDate,
+                                      },
+                                    })
+                                  }
+                                >
+                                  📄 ออกบัตรนัดส่องกล้องลำไส้ (A4)
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       )}
                       <div className={currentKPI === 'HEP' ? 'col-12 col-md-5' : 'col-md-6'}>
@@ -1151,6 +1196,13 @@ export default function ScreeningPage() {
           onSaved={() => {
             setAnnualRefresh((n) => n + 1);
           }}
+        />
+      )}
+      {referralModal && (
+        <ScreeningReferralModal
+          type={referralModal.type}
+          person={referralModal.person}
+          onClose={() => setReferralModal(null)}
         />
       )}
     </>

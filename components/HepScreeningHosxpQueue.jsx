@@ -8,6 +8,7 @@ import {
   buildHepHosxpPrintHtml,
 } from '@/lib/hep-screening-hosxp.mjs';
 import { formatDateBE } from '@/lib/screening-2570-hosxp.mjs';
+import ScreeningReferralModal from './ScreeningReferralModal';
 
 const PAGE_SIZE = 25;
 
@@ -51,6 +52,7 @@ export default function HepScreeningHosxpQueue({ user }) {
   const [batchNote, setBatchNote] = useState('');
   const [busyAction, setBusyAction] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
+  const [referralItem, setReferralItem] = useState(null);
 
   // Inline split edit modal state
   const [editingItem, setEditingItem] = useState(null);
@@ -988,6 +990,15 @@ export default function HepScreeningHosxpQueue({ user }) {
 
                         <td className="text-end">
                           <div className="d-inline-flex gap-1 flex-wrap justify-content-end">
+                            {canMutate && item.hasPositive && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-danger rounded-pill fw-semibold"
+                                onClick={() => setReferralItem(item)}
+                              >
+                                📄 ออกใบนัด A4
+                              </button>
+                            )}
                             {canMutate && (
                               <button
                                 type="button"
@@ -1116,6 +1127,23 @@ export default function HepScreeningHosxpQueue({ user }) {
       </div>
 
       {/* Inline Split HBV/HCV Edit Modal */}
+      {referralItem && (
+        <ScreeningReferralModal
+          type="HEP"
+          person={{
+            personId: referralItem.personId,
+            fullname: referralItem.fullname,
+            age: referralItem.age,
+            house: referralItem.house,
+            moo: referralItem.moo,
+            cid: referralItem.cid,
+            screenDate: referralItem.screenDate,
+            hbvResult: referralItem.hbvResult,
+            hcvResult: referralItem.hcvResult,
+          }}
+          onClose={() => setReferralItem(null)}
+        />
+      )}
       {editingItem && (
         <div
           className="modal d-block"

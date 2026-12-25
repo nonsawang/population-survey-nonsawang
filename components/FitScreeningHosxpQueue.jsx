@@ -7,6 +7,7 @@ import {
   buildFitHosxpPrintHtml,
 } from '@/lib/fit-screening-hosxp.mjs';
 import { formatDateBE } from '@/lib/screening-2570-hosxp.mjs';
+import ScreeningReferralModal from './ScreeningReferralModal';
 
 const PAGE_SIZE = 25;
 
@@ -38,6 +39,7 @@ export default function FitScreeningHosxpQueue({ user }) {
   const [selectedHistoryIds, setSelectedHistoryIds] = useState(() => new Set());
   const [busyAction, setBusyAction] = useState(false);
   const [copiedKey, setCopiedKey] = useState('');
+  const [referralItem, setReferralItem] = useState(null);
 
   const canMutate = user && ['admin', 'staff'].includes(user.role);
 
@@ -715,6 +717,15 @@ export default function FitScreeningHosxpQueue({ user }) {
 
                         <td className="text-end">
                           <div className="d-inline-flex gap-1 flex-wrap justify-content-end">
+                            {canMutate && item.hasPositive && (
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-danger rounded-pill fw-semibold"
+                                onClick={() => setReferralItem(item)}
+                              >
+                                📄 ออกบัตรนัด A4
+                              </button>
+                            )}
                             {canMutate && eligible && (
                               <button
                                 type="button"
@@ -788,6 +799,21 @@ export default function FitScreeningHosxpQueue({ user }) {
           </div>
         </details>
       </div>
+      {referralItem && (
+        <ScreeningReferralModal
+          type="FIT"
+          person={{
+            personId: referralItem.personId,
+            fullname: referralItem.fullname,
+            age: referralItem.age,
+            house: referralItem.house,
+            moo: referralItem.moo,
+            cid: referralItem.cid,
+            screenDate: referralItem.screenDate,
+          }}
+          onClose={() => setReferralItem(null)}
+        />
+      )}
     </div>
   );
 }
