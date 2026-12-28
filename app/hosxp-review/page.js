@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
@@ -7,6 +7,8 @@ import { RESIDENCY_TYPES, DISCHARGE_TYPES } from '@/lib/population-status';
 import { ScreeningReview } from '@/components/ScreeningWorkflow';
 import HouseGpsReview from '@/components/HouseGpsReview';
 import HosxpSyncStatus from '@/components/HosxpSyncStatus';
+import HosxpReviewOverviewBar from '@/components/HosxpReviewOverviewBar';
+import { OVERVIEW_QUEUE_DEFS, buildHosxpReviewOverview } from '@/lib/hosxp-review-overview.mjs';
 import TopBar from '@/components/TopBar';
 import PersonIdentity from '@/components/PersonIdentity';
 import AuthenReportImport from '@/components/AuthenReportImport';
@@ -38,6 +40,49 @@ const ERROR_LABELS = {
 const typeLabel = code => RESIDENCY_TYPES.find(v => v.code === String(code)) ? `${code} — ${RESIDENCY_TYPES.find(v => v.code === String(code)).label}` : 'ไม่ระบุ';
 const dischargeLabel = code => DISCHARGE_TYPES.find(v => v.code === String(code)) ? `${code} — ${DISCHARGE_TYPES.find(v => v.code === String(code)).label}` : 'ไม่ระบุ';
 const formatTime = value => value ? new Date(value).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok' }) : '-';
+
+const REVIEW_CATEGORIES = [
+  {
+    id: 'services',
+    label: '🩺 คัดกรอง & บริการ',
+    defaultTab: 'screening-2570',
+    tabs: [
+      ['screening-2570', 'คัดกรอง 2570 (1B / DMHT)'],
+      ['fit-queue', 'คัดกรอง FIT Test'],
+      ['hep-queue', 'คัดกรอง HBV/HCV'],
+      ['dental-queue', 'คัดกรองตรวจฟัน'],
+      ['thai-med-queue', 'แพทย์แผนไทยนอกพื้นที่'],
+      ['referral-tracker', 'ติดตามส่งต่อ (FIT / HBV-HCV)'],
+    ],
+  },
+  {
+    id: 'population',
+    label: '🏘️ ทะเบียนประชากร & บ้าน',
+    defaultTab: 'population-review',
+    tabs: [
+      ['population-review', 'สำรวจบ้าน'],
+      ['new-person-queue', 'ขึ้นทะเบียนคนใหม่ (ออก HN)'],
+      ['new-people', 'ผู้ที่เพิ่มใหม่ (นอก HOSxP)'],
+      ['house-gps', 'พิกัดบ้าน'],
+    ],
+  },
+  {
+    id: 'authen',
+    label: '🔐 ปิดสิทธิ์ & Authen',
+    defaultTab: 'screening-review',
+    tabs: [
+      ['screening-review', 'ติดตาม Authen & นำเข้ารายงาน สปสช.'],
+    ],
+  },
+  {
+    id: 'settings',
+    label: '⚙️ ตั้งค่าระบบ',
+    defaultTab: 'nhso-api',
+    tabs: [
+      ['nhso-api', 'เชื่อมต่อ NHSO API'],
+    ],
+  },
+];
 
 export default function HosxpReviewPage() {
   const { user, loading } = useAuth();
@@ -78,7 +123,55 @@ export default function HosxpReviewPage() {
   const identity = user?.userId || user?.username;
   const currentIdentity = useRef(identity);
   currentIdentity.current = identity;
-  useEffect(() => { setToken(''); setData(null); setPassword(''); setSelected([]); }, [identity]);
+  const [overviewRaw, setOverviewRaw] = useState({});
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const overviewAbortRef = useRef(null);
+
+  const loadOverview = useCallback(() => {
+    if (!allowed) return;
+    if (overviewAbortRef.current) {
+      overviewAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    overviewAbortRef.current = controller;
+    setOverviewLoading(true);
+
+    const tasks = OVERVIEW_QUEUE_DEFS.map(async (def) => {
+      try {
+        const res = await fetch(def.url, {
+          cache: 'no-store',
+          credentials: 'same-origin',
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const json = await res.json().catch(() => null);
+        if (controller.signal.aborted || !json || !json.ok) return;
+        setOverviewRaw(prev => ({ ...prev, [def.id]: json }));
+      } catch {
+        // Ignore aborted or single-queue transient errors so other tiles still render.
+      }
+    });
+
+    Promise.allSettled(tasks).finally(() => {
+      if (!controller.signal.aborted) {
+        setOverviewLoading(false);
+      }
+    });
+  }, [allowed]);
+
+  useEffect(() => {
+    setToken(''); setData(null); setPassword(''); setSelected([]);
+    setOverviewRaw({});
+  }, [identity]);
+  useEffect(() => {
+    if (!allowed || !identity) return undefined;
+    loadOverview();
+    return () => {
+      if (overviewAbortRef.current) {
+        overviewAbortRef.current.abort();
+      }
+    };
+  }, [allowed, identity, loadOverview]);
   useEffect(() => { if (!loading && !user) router.push('/login'); }, [loading, user, router]);
 
   const handleError = useCallback(err => {
@@ -121,6 +214,8 @@ export default function HosxpReviewPage() {
 
   const rows = data?.rows || [];
   const readyRows = rows.filter(row => row.status === 'ready');
+  const activeCategory = REVIEW_CATEGORIES.find(cat => cat.tabs.some(([id]) => id === section)) || REVIEW_CATEGORIES[1];
+  const overview = useMemo(() => buildHosxpReviewOverview(overviewRaw), [overviewRaw]);
   const changeFilters = changes => { setSelected([]); setNotice(''); setFilters(f => ({ ...f, ...changes, page: 1 })); };
   async function approve() {
     const items = rows.filter(row => selected.includes(row.population_id) && row.status === 'ready')
@@ -139,19 +234,73 @@ export default function HosxpReviewPage() {
   if (!user) return null;
   return <><TopBar showAdmin /><main className="container survey-page py-4 hosxp-workspace">
     <header className="survey-heading"><div><p className="survey-eyebrow">สำหรับเจ้าหน้าที่</p><h1>ตรวจสอบก่อนส่ง HOSxP</h1><p>จับคู่บุคคล ตรวจค่าเดิม–ใหม่ และอนุมัติรายการรอส่ง</p></div><a href="/" className="btn btn-outline-secondary">กลับหน้าสำรวจ</a></header>
-    {allowed && <><HosxpSyncStatus/><nav className="nav nav-pills gap-2 mb-4" aria-label="ประเภทงานตรวจสอบ">
-      {[['population-review','สำรวจบ้าน'],['new-people','ผู้ที่เพิ่มใหม่ (นอก HOSxP)'],['new-person-queue','ขึ้นทะเบียนคนใหม่ (ออก HN)'],['screening-review','คัดกรอง'],['screening-2570','คัดกรอง 2570 (1B / DMHT)'],['fit-queue','คัดกรอง FIT Test'],['hep-queue','คัดกรอง HBV/HCV'],['referral-tracker','ติดตามส่งต่อ (FIT / HBV-HCV)'],['dental-queue','คัดกรองตรวจฟัน'],['thai-med-queue','แพทย์แผนไทยนอกพื้นที่'],['house-gps','พิกัดบ้าน'],['nhso-api','เชื่อมต่อ NHSO API']].map(([id,label]) =>
-        <a key={id} href={'#'+id} aria-current={section===id?'page':undefined} className={'nav-link '+(section===id?'active':'')}>{label}</a>)}
-    </nav>
+    {allowed && <><HosxpSyncStatus/><HosxpReviewOverviewBar overview={overview} loading={overviewLoading} activeSection={section} onRefresh={loadOverview}/><div className="hosxp-review-nav mb-4" aria-label="ประเภทงานตรวจสอบ">
+      <nav className="hosxp-cat-tabs" aria-label="หมวดงานตรวจสอบหลัก">
+        {REVIEW_CATEGORIES.map(cat => {
+          const isActive = activeCategory.id === cat.id;
+          const catStats = overview.categories[cat.id];
+          const hasActionable = Boolean(catStats && catStats.actionable > 0);
+          return (
+            <a
+              key={cat.id}
+              href={'#' + cat.defaultTab}
+              aria-current={isActive ? 'true' : undefined}
+              className={'hosxp-cat-tab' + (isActive ? ' is-active' : '')}
+            >
+              <span>{cat.label}</span>
+              {hasActionable ? (
+                <span
+                  className={'hosxp-tab-badge ' + (catStats.failed > 0 ? 'is-danger' : 'is-primary')}
+                  title={`งานต้องจัดการ ${catStats.actionable} รายการ${catStats.failed > 0 ? ` (มีปัญหา/เกินกำหนด ${catStats.failed})` : ''}`}
+                >
+                  {catStats.actionable}
+                </span>
+              ) : (
+                cat.tabs.length > 1 && <span className="hosxp-cat-count">{cat.tabs.length}</span>
+              )}
+            </a>
+          );
+        })}
+      </nav>
+      {activeCategory.tabs.length > 1 && (
+        <nav className="nav nav-pills hosxp-sub-tabs" aria-label={`แท็บย่อยในหมวด ${activeCategory.label}`}>
+          {activeCategory.tabs.map(([id, label]) => {
+            const tabStats = overview.byTabId[id];
+            const badgeCount = tabStats?.badgeCount || 0;
+            const toneClass =
+              tabStats?.badgeTone === 'danger'
+                ? 'is-danger'
+                : tabStats?.badgeTone === 'warning'
+                ? 'is-warning'
+                : 'is-primary';
+            return (
+              <a
+                key={id}
+                href={'#' + id}
+                aria-current={section === id ? 'page' : undefined}
+                className={'nav-link ' + (section === id ? 'active' : '')}
+              >
+                <span>{label}</span>
+                {badgeCount > 0 && (
+                  <span className={'hosxp-tab-badge ms-2 ' + toneClass} title={tabStats?.sublabel || ''}>
+                    {badgeCount}
+                  </span>
+                )}
+              </a>
+            );
+          })}
+        </nav>
+      )}
+    </div>
     {section==='new-people' && <NewPeopleTracker key={identity+':new'} user={user} onOpenHouse={(m, h) => router.push('/?' + new URLSearchParams({ moo: String(m), house: String(h) }).toString())}/>}
     {section==='new-person-queue' && <NewPersonHosxpQueue key={identity+':new-person-q'} user={user}/>}
-    {section==='screening-review' && <><ScreeningReview/><AuthenReportImport key={identity}/><NhsoApiSettingsCard key={identity+':nhso'}/></>}
-    {section==='screening-2570' && <Screening2570HosxpQueue key={identity+':s2570'} user={user} refreshKey={screening2570Refresh} onOpenPerson={(item) => setAnnualModalPerson(item)}/>}
-    {section==='fit-queue' && <FitScreeningHosxpQueue key={identity+':fit'} user={user}/>}
-    {section==='hep-queue' && <HepScreeningHosxpQueue key={identity+':hep'} user={user}/>}
+    {section==='screening-review' && <><ScreeningReview/><AuthenReportImport key={identity}/></>}
+    {section==='screening-2570' && <Screening2570HosxpQueue key={identity+':s2570'} user={user} refreshKey={screening2570Refresh} onOpenPerson={(item) => setAnnualModalPerson(item)} onQueueMutated={loadOverview}/>}
+    {section==='fit-queue' && <FitScreeningHosxpQueue key={identity+':fit'} user={user} onQueueMutated={loadOverview}/>}
+    {section==='hep-queue' && <HepScreeningHosxpQueue key={identity+':hep'} user={user} onQueueMutated={loadOverview}/>}
     {section==='referral-tracker' && <ReferralFollowupTracker key={identity+':referral'} user={user}/>}
-    {section==='dental-queue' && <DentalScreeningHosxpQueue key={identity+':dental'} user={user}/>}
-    {section==='thai-med-queue' && <ThaiMedHosxpQueue key={identity+':thaimed'} user={user}/>}
+    {section==='dental-queue' && <DentalScreeningHosxpQueue key={identity+':dental'} user={user} onQueueMutated={loadOverview}/>}
+    {section==='thai-med-queue' && <ThaiMedHosxpQueue key={identity+':thaimed'} user={user} onQueueMutated={loadOverview}/>}
     {section==='nhso-api' && <NhsoApiSettingsCard key={identity+':nhso-tab'}/>}
     {section==='house-gps' && <HouseGpsReview key={identity}/>}
     {section==='population-review' && <><details id="identity-tools" className="card p-3 mb-4 workflow-section"><summary className="fw-bold">เครื่องมือจับคู่รหัสบุคคลและจัดการแถวซ้ำ</summary><div className="mt-3"><PersonIdentity key={identity+':identity'}/></div></details><h2 id="population-review" className="h4 mb-3">ตรวจข้อมูลบุคคลก่อนส่ง HOSxP</h2></>}</>}

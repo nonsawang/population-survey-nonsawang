@@ -6,6 +6,11 @@ import {
   computeThaiMedSummary,
   THAI_MED_PROVIDERS,
 } from '@/lib/thai-med-service.mjs';
+import {
+  bangkokTodayIso,
+  isTodayFilterActive,
+  toggleTodayDateRange,
+} from '@/lib/queue-quick-filters.mjs';
 
 const STATUS_META = {
   draft: { cls: 'bg-secondary-subtle text-secondary-emphasis border', label: 'ฉบับร่าง' },
@@ -14,7 +19,7 @@ const STATUS_META = {
   failed: { cls: 'bg-danger-subtle text-danger border border-danger-subtle', label: 'ส่งไม่สำเร็จ / ตรวจแก้' },
 };
 
-export default function ThaiMedHosxpQueue({ user }) {
+export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
   const [counts, setCounts] = useState({ total: 0, draft: 0, approved: 0, synced: 0, failed: 0, outreach: 0 });
   const [villages, setVillages] = useState([]);
   const [items, setItems] = useState([]);
@@ -22,13 +27,19 @@ export default function ThaiMedHosxpQueue({ user }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busyKey, setBusyKey] = useState('');
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState('all');
   const [placeFilter, setPlaceFilter] = useState('all');
   const [mooFilter, setMooFilter] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
   const [search, setSearch] = useState('');
+  const [selectedKeys, setSelectedKeys] = useState(() => new Set());
 
   const canMutate = user && ['admin', 'staff'].includes(user.role);
+  const todayIso = bangkokTodayIso();
+  const isToday = isTodayFilterActive(dateFrom, dateTo, todayIso);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -41,6 +52,8 @@ export default function ThaiMedHosxpQueue({ user }) {
         moo: mooFilter,
         q: search.trim(),
       });
+      if (dateFrom) qs.set('dateFrom', dateFrom);
+      if (dateTo) qs.set('dateTo', dateTo);
       const res = await fetch(`/api/thai-med?${qs.toString()}`, {
         cache: 'no-store',
         credentials: 'same-origin',
@@ -52,12 +65,13 @@ export default function ThaiMedHosxpQueue({ user }) {
       setCounts(json.counts || {});
       setVillages(Array.isArray(json.villages) ? json.villages : []);
       setItems(Array.isArray(json.items) ? json.items : []);
+      setSelectedKeys(new Set());
     } catch (err) {
       setError(err?.message || 'โหลดคิวแพทย์แผนไทยไม่สำเร็จ');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, placeFilter, mooFilter, search]);
+  }, [statusFilter, placeFilter, mooFilter, dateFrom, dateTo, search]);
 
   useEffect(() => {
     loadQueue();
@@ -95,6 +109,61 @@ export default function ThaiMedHosxpQueue({ user }) {
     openPrintWindow(buildThaiMedAppointmentSlipHtml({ person, record: item, summary }));
   };
 
+  const selectableItems = items.filter(
+    (it) => ['draft', 'failed'].includes(it.queueStatus) && !String(it.personId || '').startsWith('P-')
+  );
+  const allSelectableChecked =
+    selectableItems.length > 0 && selectableItems.every((it) => selectedKeys.has(it.key));
+
+  const toggleSelectAll = () => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (allSelectableChecked) {
+        selectableItems.forEach((it) => next.delete(it.key));
+      } else {
+        selectableItems.forEach((it) => next.add(it.key));
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectOne = (key) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const submitBatchApprove = async () => {
+    if (!canMutate || batchBusy || selectedKeys.size === 0) return;
+    const payloadItems = items
+      .filter((it) => selectedKeys.has(it.key) && ['draft', 'failed'].includes(it.queueStatus) && !String(it.personId || '').startsWith('P-'))
+      .map((it) => ({ personId: it.personId, screenDate: it.screenDate }));
+    if (payloadItems.length === 0) return;
+    setBatchBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await fetch('/api/thai-med', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'batch_approve', items: payloadItems }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.ok) throw new Error(json?.error || 'อนุมัติแบบกลุ่มไม่สำเร็จ');
+      setNotice(`🚀 อนุมัติส่ง LAN แพทย์แผนไทยเรียบร้อย ${json.approvedCount} รายการ`);
+      await loadQueue();
+      onQueueMutated?.();
+    } catch (err) {
+      setError(err?.message || 'อนุมัติแบบกลุ่มไม่สำเร็จ');
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
   const submitAction = async (item, action) => {
     if (!canMutate || busyKey) return;
     setBusyKey(item.key);
@@ -119,6 +188,7 @@ export default function ThaiMedHosxpQueue({ user }) {
           : `คืนสถานะ ${item.fullname} เป็นฉบับร่างแล้ว`
       );
       await loadQueue();
+      onQueueMutated?.();
     } catch (err) {
       setError(err?.message || 'ดำเนินการไม่สำเร็จ');
     } finally {
@@ -134,7 +204,7 @@ export default function ThaiMedHosxpQueue({ user }) {
       >
         <div>
           <h6 className="mb-0 fw-bold">
-            🌿 คิวตรวจ &amp; ส่งออกแพทย์แผนไทยนอกพื้นที่ลง HOSxP (HN 0020117)
+            🌿 คิวตรวจ &amp; ส่งออกแพทย์แผนไทยนอกพื้นที่ลง HOSxP
           </h6>
           <small className="opacity-75">
             เขียนครบทั้ง ovst + opdscreen + ovstdiag (Type 1 &amp; 4) + health_med_* + opitemrece (รวมยาสมุนไพร) + vn_stat
@@ -213,13 +283,21 @@ export default function ThaiMedHosxpQueue({ user }) {
               ))}
             </select>
           </div>
-          <div className="col-6 col-md-6">
+          <div className="col-6 col-md-2">
+            <label className="form-label small fw-bold mb-1">ตั้งแต่วันที่</label>
+            <input type="date" className="form-control form-control-sm" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
+          </div>
+          <div className="col-6 col-md-2">
+            <label className="form-label small fw-bold mb-1">ถึงวันที่</label>
+            <input type="date" className="form-control form-control-sm" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
+          </div>
+          <div className="col-12 col-md-2">
             <label className="form-label small fw-bold mb-1">ค้นหา</label>
             <div className="input-group input-group-sm">
               <input
                 type="search"
                 className="form-control"
-                placeholder="ชื่อ / บ้านเลขที่ / อาการ / รหัส ICD-10"
+                placeholder="ชื่อ / อาการ / ICD-10"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
@@ -227,6 +305,76 @@ export default function ThaiMedHosxpQueue({ user }) {
             </div>
           </div>
         </form>
+
+        <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              className={`btn btn-sm rounded-pill px-3 ${isToday ? 'btn-primary fw-bold' : 'btn-outline-primary'}`}
+              onClick={() => {
+                const next = toggleTodayDateRange(dateFrom, dateTo, todayIso);
+                setDateFrom(next.dateFrom);
+                setDateTo(next.dateTo);
+              }}
+            >
+              📅 วันนี้
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm rounded-pill px-3 ${statusFilter === 'draft' ? 'btn-warning fw-bold' : 'btn-outline-secondary'}`}
+              onClick={() => setStatusFilter((s) => (s === 'draft' ? 'all' : 'draft'))}
+            >
+              ⏳ รออนุมัติ ({counts.draft || 0})
+            </button>
+            {counts.failed > 0 && (
+              <button
+                type="button"
+                className={`btn btn-sm rounded-pill px-3 ${statusFilter === 'failed' ? 'btn-danger fw-bold' : 'btn-outline-danger'}`}
+                onClick={() => setStatusFilter((s) => (s === 'failed' ? 'all' : 'failed'))}
+              >
+                ⚠️ ส่งไม่สำเร็จ ({counts.failed})
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+              onClick={() => {
+                setStatusFilter('all');
+                setPlaceFilter('all');
+                setMooFilter('');
+                setDateFrom('');
+                setDateTo('');
+                setSearch('');
+              }}
+            >
+              ล้างตัวกรอง
+            </button>
+          </div>
+        </div>
+
+        {canMutate && selectedKeys.size > 0 && (
+          <div className="alert alert-primary d-flex flex-wrap justify-content-between align-items-center gap-2 py-2 mb-3">
+            <span className="fw-semibold">เลือกแล้ว {selectedKeys.size} รายการ</span>
+            <div className="d-flex gap-2 flex-wrap">
+              <button
+                type="button"
+                className="btn btn-sm btn-primary fw-bold"
+                disabled={batchBusy}
+                onClick={submitBatchApprove}
+              >
+                {batchBusy ? 'กำลังส่ง…' : `🚀 อนุมัติส่ง LAN ที่เลือก (${selectedKeys.size} รายการ)`}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-outline-secondary bg-white"
+                disabled={batchBusy}
+                onClick={() => setSelectedKeys(new Set())}
+              >
+                ยกเลิกการเลือก
+              </button>
+            </div>
+          </div>
+        )}
 
         {loading ? (
           <div className="text-center py-4 text-muted" role="status">
@@ -241,6 +389,18 @@ export default function ThaiMedHosxpQueue({ user }) {
             <table className="table table-hover align-middle small mb-0">
               <thead className="table-light">
                 <tr>
+                  {canMutate && (
+                    <th style={{ width: 38 }} className="text-center">
+                      <input
+                        type="checkbox"
+                        className="form-check-input"
+                        aria-label="เลือกรายการที่พร้อมอนุมัติทั้งหมด"
+                        disabled={selectableItems.length === 0}
+                        checked={allSelectableChecked}
+                        onChange={toggleSelectAll}
+                      />
+                    </th>
+                  )}
                   <th>ผู้รับบริการ / วันที่</th>
                   <th>อาการ &amp; หัตถการ / ยาสมุนไพร</th>
                   <th>ยอดรวม / รหัส</th>
@@ -252,8 +412,21 @@ export default function ThaiMedHosxpQueue({ user }) {
                 {items.map((item) => {
                   const meta = STATUS_META[item.queueStatus] || STATUS_META.draft;
                   const provName = THAI_MED_PROVIDERS.find((p) => p.id === item.providerId)?.short || '-';
+                  const canSelect = ['draft', 'failed'].includes(item.queueStatus) && !String(item.personId || '').startsWith('P-');
                   return (
                     <tr key={item.key}>
+                      {canMutate && (
+                        <td className="text-center">
+                          <input
+                            type="checkbox"
+                            className="form-check-input"
+                            aria-label={`เลือก ${item.fullname}`}
+                            disabled={!canSelect}
+                            checked={canSelect && selectedKeys.has(item.key)}
+                            onChange={() => toggleSelectOne(item.key)}
+                          />
+                        </td>
+                      )}
                       <td>
                         <div className="fw-bold text-dark">
                           {item.fullname} {item.age !== null && <span className="fw-normal text-muted">({item.age} ปี)</span>}

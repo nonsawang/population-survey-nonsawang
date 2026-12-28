@@ -410,7 +410,7 @@ export default function ThaiMedPage() {
               บริการแพทย์แผนไทยนอกพื้นที่
             </h1>
             <small className="text-muted">
-              อิงมาตรฐานจริง <strong>HN 0020117</strong> • แตะตำแหน่งปวดเลือก ICD-10 / Uxx • จ่ายยาสมุนไพร • ค่าเริ่มต้น: นอกสถานบริการ
+              แตะตำแหน่งปวดเลือก ICD-10 / Uxx • จ่ายยาสมุนไพร • ค่าเริ่มต้น: นอกสถานบริการ
             </small>
           </div>
           <a href="/screening" className="btn btn-sm btn-outline-secondary rounded-pill px-3">

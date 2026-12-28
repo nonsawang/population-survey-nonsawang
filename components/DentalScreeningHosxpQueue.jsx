@@ -14,7 +14,13 @@ const STATUS_META = {
   failed: { cls: 'bg-danger-subtle text-danger border-danger', label: 'ส่งไม่สำเร็จ / ตรวจแก้' },
 };
 
-export default function DentalScreeningHosxpQueue({ user }) {
+import {
+  bangkokTodayIso,
+  isTodayFilterActive,
+  toggleTodayDateRange,
+} from '@/lib/queue-quick-filters.mjs';
+
+export default function DentalScreeningHosxpQueue({ user, onQueueMutated }) {
   const [tableReady, setTableReady] = useState(true);
   const [counts, setCounts] = useState({ total: 0, draft: 0, approved: 0, synced: 0, failed: 0, tempPersonBlocked: 0 });
   const [items, setItems] = useState([]);
@@ -105,6 +111,7 @@ export default function DentalScreeningHosxpQueue({ user }) {
       if (!res.ok || !json.ok) throw new Error(json.error || 'อนุมัติส่ง LAN ไม่สำเร็จ');
       setNotice(`🚀 อนุมัติส่ง LAN เรียบร้อย ${json.approvedCount} รายการ — ตัวเชื่อม LAN จะนำเข้า dental_care / dtmain / pp_special / person_screen อัตโนมัติ`);
       await loadQueue();
+      onQueueMutated?.();
     } catch (err) {
       setError(err?.message || 'อนุมัติไม่สำเร็จ');
     } finally {
@@ -128,6 +135,7 @@ export default function DentalScreeningHosxpQueue({ user }) {
       if (!res.ok || !json.ok) throw new Error(json.error || 'ยกเลิกคิวไม่สำเร็จ');
       setNotice('↩️ คืนสถานะเป็นฉบับร่างแล้ว สามารถกลับไปแก้ไขผังฟันและอนุมัติใหม่ได้');
       await loadQueue();
+      onQueueMutated?.();
     } catch (err) {
       setError(err?.message || 'ยกเลิกคิวไม่สำเร็จ');
     } finally {
@@ -275,6 +283,57 @@ export default function DentalScreeningHosxpQueue({ user }) {
               onChange={(e) => setDateFrom(e.target.value)}
             />
           </div>
+        </div>
+        <div className="d-flex align-items-center gap-2 flex-wrap mt-2 pt-2 border-top">
+          {(() => {
+            const todayIso = bangkokTodayIso();
+            const isToday = isTodayFilterActive(dateFrom, dateTo, todayIso);
+            return (
+              <>
+                <button
+                  type="button"
+                  className={`btn btn-sm rounded-pill px-3 ${isToday ? 'btn-primary fw-bold' : 'btn-outline-primary'}`}
+                  onClick={() => {
+                    const next = toggleTodayDateRange(dateFrom, dateTo, todayIso);
+                    setDateFrom(next.dateFrom);
+                    setDateTo(next.dateTo);
+                  }}
+                >
+                  📅 วันนี้
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm rounded-pill px-3 ${statusFilter === 'draft' ? 'btn-warning fw-bold' : 'btn-outline-secondary'}`}
+                  onClick={() => setStatusFilter((s) => (s === 'draft' ? 'all' : 'draft'))}
+                >
+                  ⏳ รออนุมัติ ({counts.draft || 0})
+                </button>
+                {counts.failed > 0 && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm rounded-pill px-3 ${statusFilter === 'failed' ? 'btn-danger fw-bold' : 'btn-outline-danger'}`}
+                    onClick={() => setStatusFilter((s) => (s === 'failed' ? 'all' : 'failed'))}
+                  >
+                    ⚠️ มีปัญหา ({counts.failed})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setAgeGroup('all');
+                    setMooFilter('');
+                    setDateFrom('');
+                    setDateTo('');
+                    setSearchQ('');
+                  }}
+                >
+                  ล้างตัวกรอง
+                </button>
+              </>
+            );
+          })()}
         </div>
       </div>
 

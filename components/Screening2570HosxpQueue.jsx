@@ -6,6 +6,11 @@ import {
   buildScreening2570HosxpPrintHtml,
   formatDateBE,
 } from '@/lib/screening-2570-hosxp.mjs';
+import {
+  bangkokTodayIso,
+  isTodayFilterActive,
+  toggleTodayDateRange,
+} from '@/lib/queue-quick-filters.mjs';
 
 const PAGE_SIZE = 25;
 
@@ -19,7 +24,7 @@ const STATUS_BADGE_MAP = {
   blocked_temp_person: 'bg-danger-subtle text-danger border-danger-subtle',
 };
 
-export default function Screening2570HosxpQueue({ user, refreshKey = 0, onOpenPerson }) {
+export default function Screening2570HosxpQueue({ user, refreshKey = 0, onOpenPerson, onQueueMutated }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -175,6 +180,7 @@ export default function Screening2570HosxpQueue({ user, refreshKey = 0, onOpenPe
         text: actionTextMap[action] || `อัปเดตสถานะ ${json.updatedCount} คนเรียบร้อย`,
       });
       await loadQueue();
+      onQueueMutated?.();
     } catch (err) {
       setNotice({ type: 'danger', text: err.message || 'บันทึกสถานะไม่สำเร็จ' });
     } finally {
@@ -550,18 +556,82 @@ export default function Screening2570HosxpQueue({ user, refreshKey = 0, onOpenPe
         {/* Status Quick Row + Batch Mark Bar */}
         <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
           <div className="d-flex align-items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              className={`btn btn-sm rounded-pill px-3 ${
-                statusFilter === 'all' ? 'btn-dark fw-bold' : 'btn-outline-secondary'
-              }`}
-              onClick={() => {
-                setStatusFilter('all');
-                setPage(1);
-              }}
-            >
-              ทั้งหมด ({summary.total})
-            </button>
+            {(() => {
+              const todayIso = bangkokTodayIso();
+              const isToday = isTodayFilterActive(dateFrom, dateTo, todayIso);
+              return (
+                <>
+                  <button
+                    type="button"
+                    className={`btn btn-sm rounded-pill px-3 ${
+                      isToday ? 'btn-primary fw-bold' : 'btn-outline-primary'
+                    }`}
+                    onClick={() => {
+                      const next = toggleTodayDateRange(dateFrom, dateTo, todayIso);
+                      setDateFrom(next.dateFrom);
+                      setDateTo(next.dateTo);
+                      setPage(1);
+                    }}
+                  >
+                    📅 วันนี้
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn btn-sm rounded-pill px-3 ${
+                      statusFilter === 'pending' ? 'btn-warning fw-bold' : 'btn-outline-secondary'
+                    }`}
+                    onClick={() => {
+                      setStatusFilter((s) => (s === 'pending' ? 'all' : 'pending'));
+                      setPage(1);
+                    }}
+                  >
+                    ⏳ รออนุมัติ ({summary.pendingSync})
+                  </button>
+                  {summary.lanConflict > 0 && (
+                    <button
+                      type="button"
+                      className={`btn btn-sm rounded-pill px-3 ${
+                        statusFilter === 'lan_conflict' ? 'btn-danger fw-bold' : 'btn-outline-danger'
+                      }`}
+                      onClick={() => {
+                        setStatusFilter((s) => (s === 'lan_conflict' ? 'all' : 'lan_conflict'));
+                        setPage(1);
+                      }}
+                    >
+                      ⚠️ มีปัญหา ({summary.lanConflict})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn btn-sm rounded-pill px-3 ${
+                      statusFilter === 'all' ? 'btn-dark fw-bold' : 'btn-outline-secondary'
+                    }`}
+                    onClick={() => {
+                      setStatusFilter('all');
+                      setPage(1);
+                    }}
+                  >
+                    ทั้งหมด ({summary.total})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-secondary rounded-pill px-3"
+                    onClick={() => {
+                      setStatusFilter('all');
+                      setScopeFilter('all');
+                      setMooFilter('');
+                      setDateFrom('');
+                      setDateTo('');
+                      setSearchQ('');
+                      setAppliedQ('');
+                      setPage(1);
+                    }}
+                  >
+                    ล้างตัวกรอง
+                  </button>
+                </>
+              );
+            })()}
             {summary.needsResync > 0 && (
               <button
                 type="button"

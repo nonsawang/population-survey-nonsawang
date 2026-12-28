@@ -13,6 +13,7 @@ import {
   maskCidForThaiMed,
   parseThaiMedCloseIntentRow,
 } from '@/lib/thai-med-service.mjs';
+import { filterBatchApprovableThaiMed } from '@/lib/queue-quick-filters.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -97,6 +98,8 @@ export async function GET(request) {
       const statusFilter = String(searchParams.get('status') || 'all').trim();
       const placeFilter = String(searchParams.get('place') || 'all').trim();
       const mooFilter = String(searchParams.get('moo') || '').trim();
+      const dateFrom = String(searchParams.get('dateFrom') || '').trim();
+      const dateTo = String(searchParams.get('dateTo') || '').trim();
       const qNorm = String(searchParams.get('q') || '').trim().toLowerCase();
 
       const [svcRes, syncRes, closeRes] = await Promise.all([
@@ -185,6 +188,8 @@ export async function GET(request) {
         if (statusFilter !== 'all' && queueStatus !== statusFilter) continue;
         if (placeFilter !== 'all' && place !== placeFilter) continue;
         if (mooFilter && mooVal !== mooFilter) continue;
+        if (dateFrom && rec.screenDate < dateFrom) continue;
+        if (dateTo && rec.screenDate > dateTo) continue;
         if (qNorm) {
           const hay = `${fullname} ${rec.personId} ${pop.house || ''} ${mooVal} ${rec.cc || ''} ${rec.serviceText || ''} ${rec.icd10Primary || ''} ${rec.icd10ThaiMed || ''}`.toLowerCase();
           if (!hay.includes(qNorm)) continue;
@@ -493,6 +498,65 @@ export async function POST(request) {
     const action = String(body?.action || '').trim();
     const { url, key } = databaseConfig(true);
     const headers = headersFor(key);
+
+    if (action === 'batch_approve') {
+      const { valid, skippedTemp } = filterBatchApprovableThaiMed(body?.items, 100);
+      if (valid.length === 0) {
+        return authResponse(
+          {
+            error:
+              skippedTemp > 0
+                ? 'รายการที่เลือกเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อน'
+                : 'กรุณาเลือกรายการที่ต้องการอนุมัติอย่างน้อย 1 รายการ',
+          },
+          400
+        );
+      }
+
+      const uniquePids = [...new Set(valid.map((v) => v.personId))];
+      const popCidMap = new Map();
+      for (let i = 0; i < uniquePids.length; i += 100) {
+        const chunk = uniquePids.slice(i, i + 100);
+        const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+        const pRes = await fetchJson(
+          `${url}/rest/v1/population?person_id=in.(${encodeURIComponent(inList)})&select=person_id,cid`,
+          { headers }
+        );
+        if (pRes.ok && Array.isArray(pRes.body)) {
+          for (const p of pRes.body) popCidMap.set(p.person_id, p.cid);
+        }
+      }
+
+      const nowIso = new Date().toISOString();
+      const approver = user.displayName || user.username || 'staff';
+      const logRows = valid.map((v) => ({
+        user_id: user.userId || null,
+        username: user.username || 'staff',
+        action: 'THAI_MED_HOSXP_SYNC',
+        target_id: v.personId,
+        details: JSON.stringify({
+          status: 'approved',
+          screenDate: v.screenDate,
+          approvedBy: approver,
+          approvedAt: nowIso,
+          maskedCid: maskCidForThaiMed(popCidMap.get(v.personId)),
+        }),
+      }));
+
+      const insRes = await fetchJson(`${url}/rest/v1/activity_logs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(logRows),
+      });
+      if (!insRes.ok) {
+        return authResponse({ error: 'อนุมัติรายการแบบกลุ่มไม่สำเร็จ' }, 502);
+      }
+      return authResponse({
+        ok: true,
+        approvedCount: valid.length,
+        skippedTempCount: skippedTemp,
+      });
+    }
 
     if (action === 'approve' || action === 'cancel_approval') {
       const personId = String(body?.personId || '').trim();
