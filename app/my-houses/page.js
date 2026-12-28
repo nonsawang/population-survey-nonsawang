@@ -6,6 +6,7 @@ import TopBar from '@/components/TopBar';
 import SurveyWorkPanel from '@/components/SurveyWorkPanel';
 import MyHouseSurveyProgress from '@/components/MyHouseSurveyProgress';
 import PendingTransfersBanner from '@/components/PendingTransfersBanner';
+import VhvMissingCidBanner from '@/components/VhvMissingCidBanner';
 
 export default function MyHousesPage() {
   const { user, loading } = useAuth();
@@ -37,6 +38,13 @@ export default function MyHousesPage() {
 
         <PendingTransfersBanner
           user={user}
+          onResolved={() => setRefreshKey((k) => k + 1)}
+          onOpenHouse={openHouse}
+        />
+
+        <VhvMissingCidBanner
+          user={user}
+          refreshKey={refreshKey}
           onResolved={() => setRefreshKey((k) => k + 1)}
           onOpenHouse={openHouse}
         />

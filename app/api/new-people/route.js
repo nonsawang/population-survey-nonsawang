@@ -308,6 +308,55 @@ async function loadIdentityLinksForNewPeople(url, headers, personIds) {
   return map;
 }
 
+async function loadLatestNewPeopleLogsMap(url, headers, action, personIds) {
+  const map = new Map();
+  const ids = [...new Set((Array.isArray(personIds) ? personIds : []).filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+    try {
+      const res = await fetch(
+        `${url}/rest/v1/activity_logs?action=eq.${encodeURIComponent(
+          action
+        )}&target_id=in.(${encodeURIComponent(
+          inList
+        )})&select=target_id,details,username,created_at&order=created_at.desc,id.desc&limit=1000`,
+        {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      if (res.ok) {
+        const rows = await res.json().catch(() => []);
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (!row?.target_id || map.has(row.target_id)) continue;
+            let parsed = row.details;
+            if (typeof parsed === 'string') {
+              try {
+                parsed = JSON.parse(parsed);
+              } catch {
+                parsed = null;
+              }
+            }
+            if (parsed && typeof parsed === 'object') {
+              map.set(row.target_id, {
+                ...parsed,
+                _username: row.username || '',
+                _createdAt: row.created_at || null,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Fail-safe: return partial/empty map on read error.
+    }
+  }
+  return map;
+}
+
 async function fetchAllPages(url, basePath, keyCol, headers, pageSize = 1000) {
   const all = [];
   let offset = 0;
@@ -398,10 +447,10 @@ export async function GET() {
     const snapshot = rawBatches?.[0] || null;
     const houseBatch = rawHouseBatches?.[0] || null;
 
-    // Load HOSxP house snapshot addresses & identity links (HN issued) in parallel
+    // Load HOSxP house snapshot addresses, identity links (HN issued), follow-up reasons, and HOSxP match suggestions in parallel
     const hosxpHouseSet = new Set();
     const activePersonIds = (rawPop || []).filter(isActiveRecord).map((r) => r.person_id);
-    const [snapHouses, linksMap] = await Promise.all([
+    const [snapHouses, linksMap, followupNotesMap, hosxpMatchMap] = await Promise.all([
       houseBatch?.id
         ? fetchAllPages(
             url,
@@ -414,6 +463,8 @@ export async function GET() {
           )
         : Promise.resolve([]),
       loadIdentityLinksForNewPeople(url, headers, activePersonIds),
+      loadLatestNewPeopleLogsMap(url, headers, 'MISSING_CID_FOLLOWUP_NOTE', activePersonIds),
+      loadLatestNewPeopleLogsMap(url, headers, 'HOSXP_MISSING_CID_MATCH', activePersonIds),
     ]);
     for (const sh of snapHouses) {
       hosxpHouseSet.add(`${String(sh.moo || '').trim()}|${String(sh.address || '').trim()}`);
@@ -494,6 +545,30 @@ export async function GET() {
 
       const linkRow = linksMap.get(r.person_id) || null;
       const isHnIssued = Boolean(linkRow);
+      const rawNote = followupNotesMap.get(r.person_id) || null;
+      const followupNote =
+        rawNote && rawNote.reasonCode
+          ? {
+              reasonCode: String(rawNote.reasonCode).trim(),
+              note: String(rawNote.note || '').trim(),
+              reportedBy: String(rawNote.reportedBy || rawNote._username || '').trim(),
+              reportedAt: rawNote.reportedAt || rawNote._createdAt || null,
+            }
+          : null;
+      const rawMatch = hosxpMatchMap.get(r.person_id) || null;
+      const hosxpMatchSuggestion =
+        rawMatch && rawMatch.maskedCid
+          ? {
+              tier: String(rawMatch.tier || '').trim(),
+              confidence: String(rawMatch.confidence || '').trim(),
+              matchedHn: String(rawMatch.matchedHn || '').trim(),
+              matchedHosxpPersonId: String(rawMatch.matchedHosxpPersonId || '').trim(),
+              maskedCid: String(rawMatch.maskedCid || '').trim(),
+              matchedBirthDate: String(rawMatch.matchedBirthDate || '').trim(),
+              matchedHouse: String(rawMatch.matchedHouse || '').trim(),
+              matchedMoo: String(rawMatch.matchedMoo || '').trim(),
+            }
+          : null;
 
       counts.total += 1;
       counts[category] += 1;
@@ -528,6 +603,8 @@ export async function GET() {
           ? String(linkRow.hosxp_person_id).trim()
           : '',
         is_hn_issued: isHnIssued,
+        followup_note: followupNote,
+        hosxp_match_suggestion: hosxpMatchSuggestion,
       };
       rows.push(personObj);
 
@@ -1565,6 +1642,78 @@ export async function POST(request) {
         longitude,
         accuracy: Math.round(accuracy * 10) / 10,
         updatedCount,
+      });
+    }
+
+    if (action === 'report_missing_cid_reason') {
+      if (isReadOnly()) return readOnlyResponse();
+      if (!['admin', 'staff', 'vhv'].includes(user.role)) {
+        return authResponse({ ok: false, error: 'ไม่มีสิทธิ์แจ้งสถานะติดตาม' }, 403);
+      }
+
+      const personId = String(body.personId || '').trim();
+      const reasonCode = String(body.reasonCode || '').trim();
+      const note = String(body.note || '').trim().slice(0, 200);
+      const allowedReasons = new Set([
+        '',
+        'newborn_pending',
+        'foreign_no_thai_cid',
+        'moved_or_not_found',
+        'duplicate_entry',
+        'refused_or_lost_card',
+      ]);
+
+      if (!personId || !personId.startsWith('P-')) {
+        return authResponse({ ok: false, error: 'รหัสบุคคลไม่ถูกต้อง' }, 400);
+      }
+      if (!allowedReasons.has(reasonCode)) {
+        return authResponse({ ok: false, error: 'รหัสเหตุผลไม่ถูกต้อง' }, 400);
+      }
+
+      const targetRes = await fetch(
+        `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(
+          personId
+        )}&select=person_id,moo,house&limit=1`,
+        { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) }
+      );
+      const targetRows = targetRes.ok ? await targetRes.json().catch(() => []) : [];
+      const target = targetRows?.[0];
+      if (!target) {
+        return authResponse({ ok: false, error: 'ไม่พบรายชื่อนี้ในระบบ' }, 404);
+      }
+
+      if (user.role === 'vhv') {
+        const allowedMoos = String(user.moo || '')
+          .split(',')
+          .map((m) => m.trim())
+          .filter(Boolean);
+        if (!allowedMoos.includes(String(target.moo || '').trim())) {
+          return authResponse({ ok: false, error: 'แจ้งสถานะได้เฉพาะบุคคลในหมู่ที่รับผิดชอบ' }, 403);
+        }
+      }
+
+      const reportedBy = user.displayName || user.username || user.role;
+      const reportedAt = new Date().toISOString();
+      const insRes = await fetch(`${url}/rest/v1/activity_logs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify([
+          {
+            user_id: user.userId || null,
+            username: reportedBy,
+            action: 'MISSING_CID_FOLLOWUP_NOTE',
+            target_id: personId,
+            details: JSON.stringify({ reasonCode, note, reportedBy, reportedAt }),
+          },
+        ]),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!insRes.ok) {
+        return authResponse({ ok: false, error: 'บันทึกสถานะติดตามไม่สำเร็จ' }, 502);
+      }
+      return authResponse({
+        ok: true,
+        followup_note: reasonCode ? { reasonCode, note, reportedBy, reportedAt } : null,
       });
     }
 

@@ -7,6 +7,12 @@ import {
 } from '@/lib/hosxp-export-utils.mjs';
 import MergeNewPersonModal from './survey/MergeNewPersonModal';
 import ModalShell from './survey/ModalShell';
+import {
+  buildLineFollowupMessage,
+  buildMissingCidA4PrintHtml,
+  buildMissingCidLeaderboard,
+  getMissingCidReasonMeta,
+} from '@/lib/missing-cid-followup.mjs';
 
 const CATEGORIES = [
   {
@@ -241,6 +247,48 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
       );
     });
   }, [visibleBaseRows, moo, vhv, search]);
+
+  const missingLeaderboard = useMemo(() => {
+    const list = visibleBaseRows.filter((r) => r.category === 'missing_cid');
+    return buildMissingCidLeaderboard(list);
+  }, [visibleBaseRows]);
+
+  const copyLineFollowup = async () => {
+    const text = buildLineFollowupMessage({
+      rows: filteredRows,
+      moo,
+      vhv,
+    });
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setNotice(`💬 คัดลอกข้อความแจ้ง LINE สำหรับ ${filteredRows.length} คนเรียบร้อยแล้ว (นำไปวางในกลุ่ม LINE อสม. ได้ทันที)`);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    if (typeof window !== 'undefined') {
+      window.prompt('คัดลอกข้อความแจ้ง LINE:', text);
+    }
+  };
+
+  const printMissingCidA4 = () => {
+    if (!filteredRows.length) return;
+    const html = buildMissingCidA4PrintHtml({
+      rows: filteredRows,
+      moo,
+      vhv,
+      generatedAt: new Date(),
+    });
+    const w = window.open('', '_blank', 'width=860,height=920');
+    if (w) {
+      w.opener = null;
+      w.document.open();
+      w.document.write(html);
+      w.document.close();
+    }
+  };
 
   const worksheetTotalCount = filteredHouses.length + filteredReadyPeople.length;
 
@@ -1129,6 +1177,76 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
         ) : (
           /* ตารางแสดงรายคน (P-...) */
           <>
+            {category === 'missing_cid' && isStaff && (
+              <div className="border border-danger-subtle rounded-3 p-3 mb-3" style={{ background: '#fff5f5' }}>
+                <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                  <div className="small">
+                    <strong className="text-danger">📊 สรุปยอดค้างตามหมู่ &amp; เครื่องมือติดตามกับ อสม.</strong>
+                    <div className="text-muted">
+                      คลิกหมู่หรือชื่อ อสม. เพื่อกรองรายชื่อ แล้วคัดลอกข้อความแจ้ง LINE หรือพิมพ์ใบงาน A4 แยกหน้าตาม อสม.
+                    </div>
+                  </div>
+                  <div className="d-flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-success rounded-pill px-3 fw-bold"
+                      disabled={!filteredRows.length}
+                      onClick={copyLineFollowup}
+                    >
+                      💬 คัดลอกข้อความแจ้ง LINE ({filteredRows.length} คน)
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-dark rounded-pill px-3 fw-bold bg-white"
+                      disabled={!filteredRows.length}
+                      onClick={printMissingCidA4}
+                    >
+                      🖨️ พิมพ์ใบงานตามเลขบัตร A4 (แยก อสม.)
+                    </button>
+                  </div>
+                </div>
+                <div className="d-flex flex-wrap gap-1 mb-2">
+                  {missingLeaderboard.byMoo.map((m) => (
+                    <button
+                      key={m.moo}
+                      type="button"
+                      onClick={() => {
+                        setMoo((prev) => (prev === m.moo ? '' : m.moo));
+                        setVhv('');
+                        setPage(1);
+                      }}
+                      className={`btn btn-sm rounded-pill px-2 py-0 ${
+                        moo === m.moo ? 'btn-danger fw-bold' : 'btn-outline-danger bg-white'
+                      }`}
+                      style={{ fontSize: '.76rem', minHeight: 28 }}
+                    >
+                      หมู่ {m.moo} ({m.total})
+                    </button>
+                  ))}
+                </div>
+                <div className="d-flex flex-wrap gap-1">
+                  {missingLeaderboard.byVhv
+                    .filter((v) => !moo || v.moo === moo)
+                    .slice(0, 12)
+                    .map((v) => (
+                      <button
+                        key={`${v.moo}|${v.vhv}`}
+                        type="button"
+                        onClick={() => {
+                          setVhv((prev) => (prev === v.vhv ? '' : v.vhv));
+                          setPage(1);
+                        }}
+                        className={`btn btn-sm rounded-pill px-2 py-0 ${
+                          vhv === v.vhv ? 'btn-dark fw-bold' : 'btn-light border text-dark'
+                        }`}
+                        style={{ fontSize: '.72rem', minHeight: 26 }}
+                      >
+                        {v.vhv} ม.{v.moo} ({v.total})
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
             {category === 'matched_in_hosxp' && isStaff && batchMergeCandidates.length > 0 && (
               <div className="alert alert-success d-flex justify-content-between align-items-center flex-wrap gap-2 py-2 px-3 mb-3">
                 <div className="small">
@@ -1284,6 +1402,35 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
                             <div className="mt-1">
                               <span className="badge bg-success-subtle text-success border border-success-subtle">
                                 🔗 ออก HN แล้ว{row.linked_hn ? `: ${row.linked_hn}` : ''}
+                              </span>
+                            </div>
+                          )}
+                          {row.followup_note?.reasonCode && (() => {
+                            const rMeta = getMissingCidReasonMeta(row.followup_note.reasonCode);
+                            return rMeta ? (
+                              <div className="mt-1">
+                                <span
+                                  className={`badge border ${rMeta.badgeClass}`}
+                                  title={row.followup_note.reportedBy ? `แจ้งโดย ${row.followup_note.reportedBy}` : ''}
+                                >
+                                  📌 {rMeta.label}
+                                </span>
+                              </div>
+                            ) : null;
+                          })()}
+                          {row.hosxp_match_suggestion && (
+                            <div className="mt-1">
+                              <span
+                                className="badge bg-primary-subtle text-primary border border-primary-subtle"
+                                style={{ fontSize: '.7rem', whiteSpace: 'normal', textAlign: 'left' }}
+                              >
+                                💡 พบคู่ตรงใน HOSxP (HN {row.hosxp_match_suggestion.matchedHn || '-'}) •{' '}
+                                {row.hosxp_match_suggestion.maskedCid}
+                                {row.hosxp_match_suggestion.tier === 'exact_name_dob'
+                                  ? ' • ชื่อ+วันเกิดตรง'
+                                  : row.hosxp_match_suggestion.tier === 'exact_name_house'
+                                  ? ' • ชื่อ+บ้านตรง'
+                                  : ' • ชื่อตรงเดี่ยว'}
                               </span>
                             </div>
                           )}
