@@ -1,6 +1,10 @@
 'use client';
 import { useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import {
+  normalizePopulationSearch,
+  tokenizeThaiPersonQuery,
+} from '@/lib/population-search-query.mjs';
 
 export default function PersonSearch({ onOpenHouse, busy }) {
   const [mode, setMode] = useState('name');
@@ -19,16 +23,17 @@ export default function PersonSearch({ onOpenHouse, busy }) {
 
   async function search(e) {
     e.preventDefault();
-    const q = query.trim();
+    const q = normalizePopulationSearch(query);
     const id = ++version.current;
     setRows(null);
     setMessage('');
     const digits = q.replace(/[\s-]/g, '');
-    if (mode === 'cid' && !/^\d{13}$/.test(digits)) {
-      setMessage('กรุณาระบุเลขบัตรประชาชนครบ 13 หลัก');
+    if (mode === 'cid' && (!/^\d{4,13}$/.test(digits))) {
+      setMessage('กรุณาระบุเลขบัตรประชาชน 4–13 หลัก (รองรับเลขไทยและขีด)');
       return;
     }
-    if (mode === 'name' && (q.length < 2 || q.length > 100)) {
+    const tokens = mode === 'name' ? tokenizeThaiPersonQuery(q) : [];
+    if (mode === 'name' && (tokens.length === 0 || q.length < 2 || q.length > 100)) {
       setMessage('กรุณาพิมพ์ชื่อหรือนามสกุลอย่างน้อย 2 ตัวอักษร');
       return;
     }
@@ -40,13 +45,18 @@ export default function PersonSearch({ onOpenHouse, busy }) {
         .order('fname')
         .order('person_id')
         .limit(21);
-      if (mode === 'cid') request = request.eq('cid', digits);
-      else
-        for (const word of q.split(/\s+/)) {
+      if (mode === 'cid') {
+        request =
+          digits.length === 13
+            ? request.eq('cid', digits)
+            : request.ilike('cid', `%${digits}%`);
+      } else {
+        for (const word of tokens) {
           const pattern = '%' + word.replace(/[\\%_]/g, '\\$&') + '%';
           const quoted = JSON.stringify(pattern);
           request = request.or(`fname.ilike.${quoted},lname.ilike.${quoted}`);
         }
+      }
       const { data, error } = await request;
       if (id !== version.current) return;
       if (error) throw error;
@@ -104,7 +114,7 @@ export default function PersonSearch({ onOpenHouse, busy }) {
               setQuery('');
             }}
           >
-            🪪 ค้นด้วยเลขบัตร 13 หลัก
+            🪪 ค้นด้วยเลขบัตร 4–13 หลัก
           </button>
         </div>
 
@@ -123,8 +133,8 @@ export default function PersonSearch({ onOpenHouse, busy }) {
               autoComplete="off"
               placeholder={
                 mode === 'cid'
-                  ? 'พิมพ์เลขบัตรประชาชน 13 หลัก...'
-                  : 'พิมพ์ชื่อ หรือ นามสกุล (ไม่ต้องใส่ นาย/นาง)...'
+                  ? 'พิมพ์เลขบัตร 4–13 หลัก (รองรับเลขไทย/มีขีด)...'
+                  : 'พิมพ์ชื่อ นามสกุล (ใส่คำนำหน้าหรือเลขไทยได้)...'
               }
               onChange={(e) => {
                 reset();

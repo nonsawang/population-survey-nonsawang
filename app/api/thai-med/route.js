@@ -15,6 +15,7 @@ import {
 } from '@/lib/thai-med-service.mjs';
 import { filterBatchApprovableThaiMed } from '@/lib/queue-quick-filters.mjs';
 import { isUnlinkedTempPerson, loadIdentityLinksMap } from '@/lib/identity-links-server.mjs';
+import { applyPopulationSearchToParams } from '@/lib/population-search-query.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -387,15 +388,7 @@ export async function GET(request) {
     });
     if (moo) params.set('moo', `eq.${moo}`);
     if (q) {
-      const digits = q.replace(/\D/g, '');
-      if (digits.length === 13) {
-        params.set('cid', `eq.${digits}`);
-      } else {
-        const safe = q.replace(/[,()]/g, ' ').trim();
-        if (safe) {
-          params.set('or', `(fname.ilike.*${safe}*,lname.ilike.*${safe}*,house.ilike.*${safe}*)`);
-        }
-      }
+      applyPopulationSearchToParams(params, q);
     }
 
     const [popRes, recentLogsRes, recentSyncRes] = await Promise.all([

@@ -18,6 +18,11 @@ import {
   normalizeTeethMap,
 } from '@/lib/dental-screening.mjs';
 import { isUnlinkedTempPerson, loadIdentityLinksMap } from '@/lib/identity-links-server.mjs';
+import {
+  applyPopulationSearchToParams,
+  buildAgeGroupBirthDateClause,
+  buildPopulationSearchParams,
+} from '@/lib/population-search-query.mjs';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -58,7 +63,68 @@ async function fetchJson(url, options = {}) {
   } catch {
     body = null;
   }
-  return { ok: res.ok, status: res.status, body };
+  return { ok: res.ok, status: res.status, body, headers: res.headers };
+}
+
+function parseContentRangeTotal(headers) {
+  const range = headers?.get?.('content-range') || '';
+  const match = range.match(/\/(\d+)$/);
+  return match ? Number(match[1]) : null;
+}
+
+async function fetchAllPopulationPages(baseUrl, baseParams, headers, pageSize = 1000, maxPages = 15) {
+  const firstParams = new URLSearchParams(baseParams);
+  firstParams.set('limit', String(pageSize));
+  firstParams.set('offset', '0');
+  const firstRes = await fetchJson(`${baseUrl}/rest/v1/population?${firstParams.toString()}`, {
+    headers: { ...headers, Prefer: 'count=exact' },
+  });
+  if (!firstRes.ok) return { ok: false, rows: [] };
+  const firstChunk = Array.isArray(firstRes.body) ? firstRes.body : [];
+  if (firstChunk.length < pageSize) return { ok: true, rows: firstChunk };
+
+  const total = parseContentRangeTotal(firstRes.headers);
+  const maxRows = maxPages * pageSize;
+  if (Number.isFinite(total) && total > pageSize) {
+    const cappedTotal = Math.min(total, maxRows);
+    const offsets = [];
+    for (let offset = pageSize; offset < cappedTotal; offset += pageSize) {
+      offsets.push(offset);
+    }
+    const all = [...firstChunk];
+    for (let i = 0; i < offsets.length; i += 6) {
+      const batch = offsets.slice(i, i + 6);
+      const results = await Promise.all(
+        batch.map(async (offset) => {
+          const p = new URLSearchParams(baseParams);
+          p.set('limit', String(pageSize));
+          p.set('offset', String(offset));
+          const res = await fetchJson(`${baseUrl}/rest/v1/population?${p.toString()}`, { headers });
+          return res.ok && Array.isArray(res.body) ? res.body : [];
+        })
+      );
+      for (const chunk of results) {
+        if (chunk.length) all.push(...chunk);
+      }
+    }
+    return { ok: true, rows: all };
+  }
+
+  const all = [...firstChunk];
+  let offset = pageSize;
+  for (let i = 1; i < maxPages; i += 1) {
+    const p = new URLSearchParams(baseParams);
+    p.set('limit', String(pageSize));
+    p.set('offset', String(offset));
+    const res = await fetchJson(`${baseUrl}/rest/v1/population?${p.toString()}`, { headers });
+    if (!res.ok) break;
+    const chunk = Array.isArray(res.body) ? res.body : [];
+    if (!chunk.length) break;
+    all.push(...chunk);
+    if (chunk.length < pageSize) break;
+    offset += pageSize;
+  }
+  return { ok: true, rows: all };
 }
 
 function normalizeDigits(raw) {
@@ -193,54 +259,71 @@ export async function GET(request) {
       }
     }
 
-    const filters = ['or=(person_discharge_id.is.null,person_discharge_id.eq.9)'];
+    const { isExactCid } = buildPopulationSearchParams(q);
+    const params = new URLSearchParams({
+      select: 'person_id,cid,title,fname,lname,birth_date,house,moo,vhv',
+      order: 'moo.asc,fname.asc',
+    });
     if (moo) {
-      filters.push(`moo=eq.${encodeURIComponent(moo)}`);
+      params.set('moo', `eq.${moo}`);
     }
-    const cleanDigits = q.replace(/[\s-]/g, '');
-    if (q) {
-      if (/^\d{13}$/.test(cleanDigits)) {
-        filters.push(`cid=eq.${encodeURIComponent(cleanDigits)}`);
-      } else if (/^\d+(\/\d+)?$/.test(cleanDigits) && cleanDigits.length <= 10) {
-        filters.push(`or=(house.eq.${encodeURIComponent(cleanDigits)},cid.ilike.*${encodeURIComponent(cleanDigits)}*)`);
-      } else {
-        const safe = encodeURIComponent(q.replace(/[,()]/g, ' '));
-        filters.push(`or=(fname.ilike.*${safe}*,lname.ilike.*${safe}*,house.ilike.*${safe}*)`);
+    const extraAndClauses = [
+      isExactCid
+        ? 'or(person_discharge_id.is.null,person_discharge_id.neq.1)'
+        : 'or(person_discharge_id.is.null,person_discharge_id.eq.9)',
+    ];
+    const ageClause = buildAgeGroupBirthDateClause(ageGroup, today);
+    if (ageClause) extraAndClauses.push(ageClause);
+    applyPopulationSearchToParams(params, q, { extraAndClauses });
+
+    const mapDentalRow = (p) => {
+      const age = calculateAge(p.birth_date);
+      const latest = dentalByPerson.get(p.person_id) || null;
+      return {
+        personId: p.person_id,
+        cid: p.cid || '',
+        name: `${p.title || ''}${p.fname || ''} ${p.lname || ''}`.trim(),
+        birthDate: p.birth_date || '',
+        age,
+        house: p.house || '',
+        moo: p.moo || '',
+        vhv: p.vhv || '',
+        screenedToday: latest?.screen_date === today,
+        lastScreenDate: latest?.screen_date || null,
+        overallStatus: latest?.overall_status || null,
+        hosxpSyncStatus: latest?.hosxp_sync_status || null,
+        dmftTotal: latest?.summary?.dmftTotal ?? null,
+        dmftDeciduousTotal: latest?.summary?.dmftDeciduousTotal ?? null,
+      };
+    };
+
+    let total = 0;
+    let rows = [];
+    if (ageGroup === 'all') {
+      const pageParams = new URLSearchParams(params);
+      pageParams.set('limit', String(pageSize));
+      pageParams.set('offset', String((page - 1) * pageSize));
+      const pRes = await fetchJson(`${baseUrl}/rest/v1/population?${pageParams.toString()}`, {
+        headers: { ...headers, Prefer: 'count=exact' },
+      });
+      if (!pRes.ok) {
+        return authResponse({ error: 'ค้นหารายชื่อประชาชนไม่สำเร็จ' }, 502);
       }
+      rows = (Array.isArray(pRes.body) ? pRes.body : []).map(mapDentalRow);
+      const rangeTotal = parseContentRangeTotal(pRes.headers);
+      total = Number.isFinite(rangeTotal) ? rangeTotal : rows.length;
+    } else {
+      const pAll = await fetchAllPopulationPages(baseUrl, params, headers, 1000, 15);
+      if (!pAll.ok) {
+        return authResponse({ error: 'ค้นหารายชื่อประชาชนไม่สำเร็จ' }, 502);
+      }
+      const filteredRows = pAll.rows
+        .map(mapDentalRow)
+        .filter((r) => matchesAgeGroup(r.age, ageGroup));
+      total = filteredRows.length;
+      const offset = (page - 1) * pageSize;
+      rows = filteredRows.slice(offset, offset + pageSize);
     }
-
-    const queryUrl = `${baseUrl}/rest/v1/population?select=person_id,cid,title,fname,lname,birth_date,house,moo,vhv&${filters.join('&')}&order=moo.asc,fname.asc&limit=500`;
-    const pRes = await fetchJson(queryUrl, { headers });
-    if (!pRes.ok) {
-      return authResponse({ error: 'ค้นหารายชื่อประชาชนไม่สำเร็จ' }, 502);
-    }
-
-    const filteredRows = (Array.isArray(pRes.body) ? pRes.body : [])
-      .map((p) => {
-        const age = calculateAge(p.birth_date);
-        const latest = dentalByPerson.get(p.person_id) || null;
-        return {
-          personId: p.person_id,
-          cid: p.cid || '',
-          name: `${p.title || ''}${p.fname || ''} ${p.lname || ''}`.trim(),
-          birthDate: p.birth_date || '',
-          age,
-          house: p.house || '',
-          moo: p.moo || '',
-          vhv: p.vhv || '',
-          screenedToday: latest?.screen_date === today,
-          lastScreenDate: latest?.screen_date || null,
-          overallStatus: latest?.overall_status || null,
-          hosxpSyncStatus: latest?.hosxp_sync_status || null,
-          dmftTotal: latest?.summary?.dmftTotal ?? null,
-          dmftDeciduousTotal: latest?.summary?.dmftDeciduousTotal ?? null,
-        };
-      })
-      .filter((r) => matchesAgeGroup(r.age, ageGroup));
-
-    const total = filteredRows.length;
-    const offset = (page - 1) * pageSize;
-    const rows = filteredRows.slice(offset, offset + pageSize);
 
     return authResponse({
       ok: true,
