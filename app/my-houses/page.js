@@ -7,6 +7,7 @@ import SurveyWorkPanel from '@/components/SurveyWorkPanel';
 import MyHouseSurveyProgress from '@/components/MyHouseSurveyProgress';
 import PendingTransfersBanner from '@/components/PendingTransfersBanner';
 import VhvMissingCidBanner from '@/components/VhvMissingCidBanner';
+import VhvSurveyAnnouncementBanner from '@/components/VhvSurveyAnnouncementBanner';
 
 export default function MyHousesPage() {
   const { user, loading } = useAuth();
@@ -35,6 +36,8 @@ export default function MyHousesPage() {
       <TopBar />
       <main className="container survey-page is-vhv-clean py-3">
         <h1 className="visually-hidden">บ้านที่ฉันรับผิดชอบ</h1>
+
+        <VhvSurveyAnnouncementBanner user={user} refreshKey={refreshKey} />
 
         <PendingTransfersBanner
           user={user}

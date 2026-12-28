@@ -23,6 +23,7 @@ export default function SurveyWorkPanel({ user, refreshKey, opening, onOpenHouse
   const isStaffView = ['staff', 'admin', 'manager'].includes(user?.role);
   const [status, setStatus] = useState(() => (isStaffView || personal) ? 'pending' : 'all');
   const [houseQuery, setHouseQuery] = useState('');
+  const [announcement, setAnnouncement] = useState(null);
   const [scrollTarget, setScrollTarget] = useState('');
   useEffect(() => {
     if (scrollTarget) { document.getElementById(scrollTarget)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); setScrollTarget(''); }
@@ -89,6 +90,18 @@ export default function SurveyWorkPanel({ user, refreshKey, opening, onOpenHouse
     load();
     return () => { cancelled = true; controller.abort(); };
   }, [user, moos, scope, refreshKey, retry, personal]);
+
+  useEffect(() => {
+    if (!isStaffView || personal) return undefined;
+    let active = true;
+    fetch('/api/survey-announcement', { cache: 'no-store', credentials: 'same-origin' })
+      .then((res) => res.json().catch(() => null))
+      .then((json) => {
+        if (active && json?.ok) setAnnouncement(json.announcement || null);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [isStaffView, personal, refreshKey, retry]);
 
   const selectedMoo = moos.includes(moo) ? moo : '';
   const owners = useMemo(() => [...new Set(rows.filter(r => (!selectedMoo || String(r.moo).trim() === selectedMoo) && inSurveyScope(r)).map(r => vhvName(r.vhv)))].sort(thCollator.compare), [rows, selectedMoo]);
@@ -162,7 +175,24 @@ export default function SurveyWorkPanel({ user, refreshKey, opening, onOpenHouse
       {legacySchema && <p className="alert alert-warning small">กำลังอ่านสถานะแบบเดิม ต้องรัน migration ใน Supabase ก่อนบันทึกสถานะตาม HOSxP</p>}
       {personal && !busy && !error && !rows.length && <p className="alert alert-info">ยังไม่พบบ้านที่ผูกชื่อผู้รับผิดชอบตรงกับชื่อบัญชีของคุณ กรุณาให้เจ้าหน้าที่ตรวจชื่อ อสม. และหมู่บ้านที่รับผิดชอบ</p>}
       {!personal && !busy && !error && rows.length > 0 && <LocalAiAssistant tracking={aiTrackingContext} defaultFocus="tracking" title="ผู้ช่วย Local AI จัดลำดับคิวติดตามสำรวจรายหมู่บ้านและ อสม." />}
-      {!busy && !error && isStaffView && <StaffSurveyOverview rows={rows} moo={selectedMoo} vhv={selectedVhv} onSelect={(m, owner, nextStatus, showHouses) => { setMoo(m); setVhv(owner); setStatus(nextStatus); setPage(1); setScrollTarget(showHouses ? 'staff-house-list-title' : 'staff-owners-title'); }} />}
+      {!busy && !error && isStaffView && (
+        <StaffSurveyOverview
+          rows={rows}
+          moo={selectedMoo}
+          vhv={selectedVhv}
+          pinnedSet={pinnedSet}
+          announcement={announcement}
+          onAnnouncementSaved={setAnnouncement}
+          canEditAnnouncement={['admin', 'staff'].includes(user?.role)}
+          onSelect={(m, owner, nextStatus, showHouses) => {
+            setMoo(m);
+            setVhv(owner);
+            setStatus(nextStatus);
+            setPage(1);
+            setScrollTarget(showHouses ? 'staff-house-list-title' : 'staff-owners-title');
+          }}
+        />
+      )}
       <div id="staff-house-list-title" className="staff-house-list-heading"><h3 className="h5 fw-bold mb-1">{isStaffView ? '3. บ้านที่ต้องติดตาม' : 'รายการบ้าน'}</h3><p className="small text-muted mb-3">{selectedMoo ? 'หมู่ ' + selectedMoo : 'ทุกหมู่ที่มีสิทธิ์'}{selectedVhv ? ' • ' + selectedVhv : ' • อสม. ทุกคน'} • เลือกสถานะเพื่อดูบ้านที่ยังไม่เริ่มหรือสำรวจบางส่วน</p></div>
       {!busy && !error && <div className="mb-3"><button type="button" className="btn btn-outline-primary" disabled={!fieldWork.length} onClick={printFieldWork}>พิมพ์ใบงาน อสม. ({fieldWork.length} หลัง)</button><small className="d-block text-muted">รวมบ้านค้างสำรวจหรือขาดพิกัดทุกหน้า ตามหมู่และ อสม. ที่เลือก</small></div>}
       <div className="row g-2 mb-3">
