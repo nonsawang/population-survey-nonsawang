@@ -395,9 +395,18 @@ export default function NewPersonHosxpQueue({ user }) {
                             🌐 นอกเขต / Walk-in (หมู่ 0)
                           </span>
                         ) : item.houseExistsInHosxp ? (
-                          <span className="badge bg-success-subtle text-success border border-success-subtle">
-                            🟢 พบบ้านใน HOSxP แล้ว
-                          </span>
+                          <div>
+                            <span className="badge bg-success-subtle text-success border border-success-subtle">
+                              {item.queueStatus === 'synced' && item.createdNewHouse
+                                ? '🟢 สร้างบ้านใน HOSxP แล้ว'
+                                : '🟢 พบบ้านใน HOSxP แล้ว'}
+                            </span>
+                            {item.houseId && (
+                              <div className="text-muted mt-1" style={{ fontSize: '.7rem' }}>
+                                รหัสบ้าน HOSxP: #{item.houseId}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <div>
                             <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle mb-1">

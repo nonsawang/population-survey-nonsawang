@@ -166,7 +166,13 @@ const INVALID_CID = VALID_CID.slice(0, 12) + String((Number(VALID_CID[12]) + 1) 
   assert.ok(!JSON.stringify(audit).includes('2019-04-25'), 'audit must not contain raw birthDate');
   assert.match(audit.maskedCid, /^\d-xxxx-xxxxx-xx-\d$/);
 
-  // 5. Babel JSX/JS parse checks
+  // 5. Regression guard: loadHosxpHousesByMoo merges authoritative house_gps_snapshot and synced rows show houseExistsInHosxp=true
+  const npRoute = read('app/api/hosxp-new-person/route.js');
+  assert.ok(npRoute.includes('house_gps_batches'), 'route must read house_gps_batches');
+  assert.ok(npRoute.includes('house_gps_snapshot'), 'route must merge house_gps_snapshot');
+  assert.ok(npRoute.includes("queueStatus === 'synced' || Boolean(qState.houseId)"), 'synced/houseId rows must resolve houseExistsInHosxp=true');
+
+  // 6. Babel JSX/JS parse checks
   for (const rel of [
     'lib/hosxp-new-person.mjs',
     'app/api/hosxp-new-person/route.js',

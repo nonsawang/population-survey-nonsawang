@@ -115,6 +115,43 @@ async function loadHosxpHousesByMoo(url, key) {
     if (r.body.length < pageSize) break;
   }
 
+  // Merge authoritative HOSxP house table snapshot (includes houses with 0 prior residents in population).
+  try {
+    const batchRes = await fetchJson(
+      `${url}/rest/v1/house_gps_batches?completed_at=not.is.null&select=id&order=captured_at.desc&limit=1`,
+      { headers }
+    );
+    const latestBatchId =
+      batchRes.ok && Array.isArray(batchRes.body) && batchRes.body[0]?.id
+        ? String(batchRes.body[0].id).trim()
+        : '';
+    if (latestBatchId) {
+      for (let offset = 0; offset < 25000; offset += pageSize) {
+        const sRes = await fetchJson(
+          `${url}/rest/v1/house_gps_snapshot?batch_id=eq.${encodeURIComponent(latestBatchId)}&select=moo,address&limit=${pageSize}&offset=${offset}`,
+          { headers }
+        );
+        if (!sRes.ok || !Array.isArray(sRes.body) || sRes.body.length === 0) break;
+        for (const row of sRes.body) {
+          const m = normalizeMoo(row.moo);
+          const rawHouse = String(row.address || '').trim();
+          const normHouse = normalizeHouseNo(rawHouse);
+          if (!m || !normHouse) continue;
+          const keyStr = `${m}|${normHouse}`;
+          houseKeySet.add(keyStr);
+          if (!byMooMap.has(m)) byMooMap.set(m, new Map());
+          const mooMap = byMooMap.get(m);
+          if (!mooMap.has(normHouse)) {
+            mooMap.set(normHouse, { house: rawHouse, moo: m, keyStr });
+          }
+        }
+        if (sRes.body.length < pageSize) break;
+      }
+    }
+  } catch {
+    // Graceful fallback when house_gps_batches/house_gps_snapshot is unavailable.
+  }
+
   const houseEntriesByMoo = new Map();
   for (const [m, mooMap] of byMooMap.entries()) {
     const entries = [];
@@ -248,25 +285,31 @@ export async function GET(request) {
         allowCreateNewHouse: savedProfile.allowCreateNewHouse === true || qState.allowCreateNewHouse === true,
       };
 
+      const queueStatus = linkRow
+        ? 'synced'
+        : ['approved', 'failed', 'draft'].includes(qState.status)
+        ? qState.status
+        : 'draft';
+
       const { houseExistsInHosxp, similarHouses } = checkHouseAgainstCache(
         houseCache,
         p.moo,
         p.house,
         residencyType
       );
+      const effectiveHouseExistsInHosxp =
+        residencyType === '4'
+          ? false
+          : houseExistsInHosxp || queueStatus === 'synced' || Boolean(qState.houseId);
+      const effectiveSimilarHouses = effectiveHouseExistsInHosxp ? [] : similarHouses;
+
       const readiness = evaluateNewPersonQueueReadiness({
         person: p,
         profile: effectiveProfile,
-        houseExistsInHosxp,
-        similarHouses,
+        houseExistsInHosxp: effectiveHouseExistsInHosxp,
+        similarHouses: effectiveSimilarHouses,
         linked: Boolean(linkRow),
       });
-
-      const queueStatus = linkRow
-        ? 'synced'
-        : ['approved', 'failed', 'draft'].includes(qState.status)
-        ? qState.status
-        : 'draft';
 
       counts.total += 1;
       if (queueStatus === 'synced') counts.synced += 1;
@@ -302,8 +345,8 @@ export async function GET(request) {
         status: p.status || '',
         updatedAt: p.updated_at || '',
         profile: effectiveProfile,
-        houseExistsInHosxp,
-        similarHouses,
+        houseExistsInHosxp: effectiveHouseExistsInHosxp,
+        similarHouses: effectiveSimilarHouses,
         queueStatus,
         approvedBy: qState.approvedBy || '',
         approvedAt: qState.approvedAt || '',
