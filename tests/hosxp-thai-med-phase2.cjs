@@ -200,11 +200,14 @@ async function runTests() {
     maxOperationId: 109846,
     maxTreatmentId: 100167,
     providers: [{ health_med_provider_id: 6 }, { health_med_provider_id: 9 }, { health_med_provider_id: 10 }],
-    nondrugs: [{ icode: '3903052' }, { icode: '3000976' }],
+    nondrugs: [{ icode: '3903052' }, { icode: '3905558' }, { icode: '3000976' }],
     herbalDrugs: [{ icode: '1660112' }],
     ledgerInstalled: true,
   };
   assert.equal(verify(baseCatalog, cfg).readyToWrite, true);
+  assert.ok(
+    verify({ ...baseCatalog, nondrugs: [{ icode: '3903052' }, { icode: '3000976' }] }, cfg).issues.includes('MISSING_NONDRUG:3905558')
+  );
   assert.deepEqual(verify({ ...baseCatalog, ledgerInstalled: false }, cfg).issues, ['LEDGER_NOT_INSTALLED']);
   assert.ok(verify({ ...baseCatalog, maxServiceId: 50000 }, cfg).issues.includes('SERIAL_BEHIND_MAX:health_med_service_id'));
   assert.ok(verify({ ...baseCatalog, doctors: [] }, cfg).issues.includes('MISSING_DOCTOR:0020'));
@@ -301,6 +304,42 @@ async function runTests() {
   const recovered = await writeThaiMedVisit(db, { person, record, now: () => new Date('2026-12-25T06:05:00Z'), cfg });
   assert.equal(recovered.replayed, false);
   assert.notEqual(recovered.hosxpVn, res.hosxpVn);
+
+  // 4D. Direct-billing OFC/LGO (pttype O3) massage+compress writes 3905558 with itemId 63
+  const cidOfc = makeValidCid('145990034411');
+  const personOfc = {
+    person_id: '0020118',
+    cid: cidOfc,
+    fname: 'ทดสอบ',
+    lname: 'เบิกตรง',
+    birth_date: '1965-05-01',
+  };
+  const dbOfc = makeMockDb({
+    persons: [{ person_id: 20118, patient_hn: '0020118', cid: cidOfc, fname: 'ทดสอบ', lname: 'เบิกตรง', birthdate: '1965-05-01', death: 'N', person_discharge_id: 9, pttype_hospmain: '10708', pttype_hospsub: '05080', pttype_no: 'O3' }],
+    patients: [{ hn: '0020118', cid: cidOfc, fname: 'ทดสอบ', lname: 'เบิกตรง', birthday: '1965-05-01', death: 'N', pttype: 'O3', sex: '1' }],
+    pttypes: [{ pttype: 'O3', pcode: 'O3', paidst: '02', isuse: 'Y' }, { pttype: '89', pcode: 'UC', paidst: '02', isuse: 'Y' }],
+  });
+  const recordOfc = {
+    ...record,
+    herbalDrugs: [],
+    serviceText: 'นวด+ประคบ (เบิกตรง/อปท.)',
+    operations: [{ key: '63:3905558', itemId: 63, typeId: 2, icode: '3905558', price: 250, minutes: 60 }],
+  };
+  const resOfc = await writeThaiMedVisit(dbOfc, {
+    person: personOfc,
+    record: recordOfc,
+    now: () => new Date('2026-12-25T07:00:00Z'),
+    cfg,
+  });
+  assert.equal(resOfc.status, 'synced');
+  const opiDirect = dbOfc.state.opitemreces.find((o) => o.icode === '3905558');
+  assert.ok(opiDirect, 'opitemrece must contain 3905558');
+  assert.equal(opiDirect.income, '11');
+  assert.equal(dbOfc.state.operations[0].health_med_operation_item_id, 63);
+  assert.equal(dbOfc.state.operations[0].service_icode, '3905558');
+  assert.equal(dbOfc.state.operations[0].opi_guid, opiDirect.hos_guid);
+  assert.equal(dbOfc.state.vnStats[0].inc11, 250);
+  assert.equal(dbOfc.state.visitPttypes[0].pttype, 'O3');
 
   // 5. Auto-reconciler
   const recRes = await reconcile({

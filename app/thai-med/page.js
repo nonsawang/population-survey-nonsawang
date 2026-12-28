@@ -14,6 +14,7 @@ import {
   buildThaiMedPrintHtml,
   computeThaiMedSummary,
   createDefaultThaiMedDraft,
+  resolveThaiMedOperation,
   suggestNextThaiMedAppointmentDate,
   THAI_MED_HERBAL_DRUGS,
   THAI_MED_OPD_FEE,
@@ -184,7 +185,12 @@ export default function ThaiMedPage() {
               resultId: Number(todayRec.resultId || prev.resultId),
               includeOpdFee: todayRec.includeOpdFee !== false,
               operations: Array.isArray(todayRec.operations)
-                ? todayRec.operations.map((o) => ({ itemId: o.itemId, minutes: o.minutes }))
+                ? todayRec.operations
+                    .map((o) => {
+                      const m = resolveThaiMedOperation(o);
+                      return m ? { key: m.key, itemId: m.itemId, icode: m.icode, minutes: o.minutes } : null;
+                    })
+                    .filter(Boolean)
                 : prev.operations,
               herbalDrugs: Array.isArray(todayRec.herbalDrugs)
                 ? todayRec.herbalDrugs.map((d) => ({ icode: d.icode, qty: d.qty }))
@@ -286,19 +292,31 @@ export default function ThaiMedPage() {
 
   const toggleOperation = (op) => {
     setDraft((prev) => {
-      const exists = prev.operations.some((o) => Number(o.itemId) === op.itemId);
-      const operations = exists
-        ? prev.operations.filter((o) => Number(o.itemId) !== op.itemId)
-        : [...prev.operations, { itemId: op.itemId, minutes: op.defaultMinutes }];
-      return { ...prev, operations };
+      const exists = prev.operations.some((o) => resolveThaiMedOperation(o)?.key === op.key);
+      if (exists) {
+        return {
+          ...prev,
+          operations: prev.operations.filter((o) => resolveThaiMedOperation(o)?.key !== op.key),
+        };
+      }
+      const nextOps = op.exclusiveGroup
+        ? prev.operations.filter((o) => resolveThaiMedOperation(o)?.exclusiveGroup !== op.exclusiveGroup)
+        : prev.operations;
+      return {
+        ...prev,
+        operations: [
+          ...nextOps,
+          { key: op.key, itemId: op.itemId, icode: op.icode, minutes: op.defaultMinutes },
+        ],
+      };
     });
   };
 
-  const updateOperationMinutes = (itemId, minutes) => {
+  const updateOperationMinutes = (opKey, minutes) => {
     setDraft((prev) => ({
       ...prev,
       operations: prev.operations.map((o) =>
-        Number(o.itemId) === Number(itemId) ? { ...o, minutes } : o
+        resolveThaiMedOperation(o)?.key === opKey ? { ...o, minutes } : o
       ),
     }));
   };
@@ -852,10 +870,10 @@ export default function ThaiMedPage() {
                 <div className="small fw-bold text-muted mb-1">การบำบัดรักษา:</div>
                 <div className="d-flex flex-wrap gap-2 mb-2">
                   {therapyOps.map((op) => {
-                    const active = draft.operations.some((o) => Number(o.itemId) === op.itemId);
+                    const active = draft.operations.some((o) => resolveThaiMedOperation(o)?.key === op.key);
                     return (
                       <button
-                        key={op.itemId}
+                        key={op.key}
                         type="button"
                         aria-pressed={active}
                         onClick={() => toggleOperation(op)}
@@ -864,7 +882,7 @@ export default function ThaiMedPage() {
                         }`}
                         style={{ borderRadius: 999, minHeight: 36 }}
                       >
-                        {active ? '✓ ' : ''}{op.name} ({op.price} บ.)
+                        {active ? '✓ ' : ''}{op.name} ({op.price} บ.{op.icode ? ` • ${op.icode}` : ''})
                       </button>
                     );
                   })}
@@ -873,10 +891,10 @@ export default function ThaiMedPage() {
                 <div className="small fw-bold text-muted mb-1">การส่งเสริมสุขภาพ (U778):</div>
                 <div className="d-flex flex-wrap gap-2 mb-2">
                   {promoteOps.map((op) => {
-                    const active = draft.operations.some((o) => Number(o.itemId) === op.itemId);
+                    const active = draft.operations.some((o) => resolveThaiMedOperation(o)?.key === op.key);
                     return (
                       <button
-                        key={op.itemId}
+                        key={op.key}
                         type="button"
                         aria-pressed={active}
                         onClick={() => toggleOperation(op)}
@@ -894,10 +912,10 @@ export default function ThaiMedPage() {
                 <div className="small fw-bold text-muted mb-1">การบริบาลหญิงหลังคลอด:</div>
                 <div className="d-flex flex-wrap gap-2 mb-2">
                   {postpartumOps.map((op) => {
-                    const active = draft.operations.some((o) => Number(o.itemId) === op.itemId);
+                    const active = draft.operations.some((o) => resolveThaiMedOperation(o)?.key === op.key);
                     return (
                       <button
-                        key={op.itemId}
+                        key={op.key}
                         type="button"
                         aria-pressed={active}
                         onClick={() => toggleOperation(op)}
@@ -915,8 +933,15 @@ export default function ThaiMedPage() {
                 {summary.operations.length > 0 && (
                   <div className="border rounded-3 p-2 bg-light mt-2">
                     {summary.operations.map((op) => (
-                      <div key={op.itemId} className="d-flex justify-content-between align-items-center gap-2 py-1 small">
-                        <span className="fw-semibold">{op.name}</span>
+                      <div key={op.key} className="d-flex justify-content-between align-items-center gap-2 py-1 small">
+                        <span className="fw-semibold">
+                          {op.name}
+                          {op.icode && (
+                            <span className="badge bg-white text-secondary border ms-1" style={{ fontSize: '.7rem' }}>
+                              รหัส {op.icode}
+                            </span>
+                          )}
+                        </span>
                         <div className="d-flex align-items-center gap-2">
                           <input
                             type="number"
@@ -925,7 +950,7 @@ export default function ThaiMedPage() {
                             min={5}
                             max={240}
                             value={op.minutes}
-                            onChange={(e) => updateOperationMinutes(op.itemId, e.target.value)}
+                            onChange={(e) => updateOperationMinutes(op.key, e.target.value)}
                             aria-label={`เวลา ${op.name} นาที`}
                           />
                           <span className="text-muted">นาที</span>

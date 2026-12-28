@@ -11,6 +11,7 @@ const REQUIRED_SERIALS = Object.freeze([
 
 const CORE_OP_ICODES = Object.freeze([
   '3903052',
+  '3905558',
   '3001160',
   '3001162',
   '3001161',

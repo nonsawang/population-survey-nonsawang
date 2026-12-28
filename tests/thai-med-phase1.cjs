@@ -54,6 +54,52 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   });
   assert.ok(sPromote.icd10Codes.includes('U778'));
 
+  // 4B. Massage+Compress UC (3903052) vs Direct-Billing OFC/LGO (3905558)
+  assert.equal(tm.resolveThaiMedOperation({ itemId: 63, minutes: 60 }).icode, '3903052');
+  assert.equal(tm.resolveThaiMedOperation({ key: '63:3903052', itemId: 63 }).icode, '3903052');
+  assert.equal(tm.resolveThaiMedOperation({ key: '63:3905558', itemId: 63 }).icode, '3905558');
+  assert.equal(tm.resolveThaiMedOperation({ itemId: 63, icode: '3905558' }).key, '63:3905558');
+
+  const sDirect = tm.computeThaiMedSummary({
+    ...dflt,
+    operations: [{ key: '63:3905558', itemId: 63, icode: '3905558', minutes: 60 }],
+  });
+  assert.equal(sDirect.operations.length, 1);
+  assert.equal(sDirect.operations[0].icode, '3905558');
+  assert.equal(sDirect.operationTotal, 250);
+  assert.equal(sDirect.grandTotal, 350);
+
+  // Mutual exclusion: passing both UC and Direct-Billing keeps only 1 (never bills 500)
+  const sBoth = tm.computeThaiMedSummary({
+    ...dflt,
+    operations: [
+      { key: '63:3903052', itemId: 63, icode: '3903052', minutes: 60 },
+      { key: '63:3905558', itemId: 63, icode: '3905558', minutes: 60 },
+    ],
+  });
+  assert.equal(sBoth.operations.length, 1);
+  assert.equal(sBoth.operations[0].icode, '3905558');
+  assert.equal(sBoth.operationTotal, 250);
+
+  const auditDirect = tm.buildThaiMedAuditDetails({
+    personId: '0020117',
+    cid: '1459900344108',
+    screenDate: '2026-12-28',
+    draft: dflt,
+    summary: sDirect,
+    recordedBy: 'staff',
+  });
+  assert.equal(auditDirect.operations[0].key, '63:3905558');
+  assert.equal(auditDirect.operations[0].icode, '3905558');
+
+  // Legacy draft without key/icode resolves to UC 3903052
+  const sLegacy = tm.computeThaiMedSummary({
+    ...dflt,
+    operations: [{ itemId: 63, minutes: 60 }],
+  });
+  assert.equal(sLegacy.operations[0].key, '63:3903052');
+  assert.equal(sLegacy.operations[0].icode, '3903052');
+
   // 5. Red-flag safety alerts
   assert.equal(tm.evaluateThaiMedSafety({ bps: '165', bpd: '95', temperature: '37' }).hasRedFlag, true);
   assert.equal(tm.evaluateThaiMedSafety({ bps: '120', bpd: '80', temperature: '38.2' }).hasRedFlag, true);

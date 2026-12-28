@@ -215,7 +215,7 @@ async function runTests() {
     serials: cfg.requiredSerials.map((name) => ({ name, serial_no: 9999999 })),
     maxQueueId: 1, maxServiceId: 1, maxOperationId: 1, maxTreatmentId: 1,
     providers: [{ health_med_provider_id: 6 }, { health_med_provider_id: 9 }, { health_med_provider_id: 10 }],
-    nondrugs: [{ icode: '3903052' }, { icode: '3000976' }],
+    nondrugs: [{ icode: '3903052' }, { icode: '3905558' }, { icode: '3000976' }],
     herbalDrugs: [{ icode: '1660112' }],
     ledgerInstalled: true,
     closeLedgerInstalled: false,

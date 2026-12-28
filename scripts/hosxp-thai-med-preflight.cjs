@@ -54,7 +54,7 @@ function verify(catalog, cfg = resolveConfig()) {
   }
 
   const nondrugSet = new Set((catalog?.nondrugs || []).map((r) => String(r.icode).trim()));
-  for (const code of ['3903052', m.opdServiceIcode]) {
+  for (const code of ['3903052', '3905558', m.opdServiceIcode]) {
     if (!nondrugSet.has(code)) {
       issues.push(`MISSING_NONDRUG:${code}`);
     }

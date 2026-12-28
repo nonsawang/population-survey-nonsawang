@@ -469,6 +469,22 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
                         <div className="d-flex flex-wrap gap-1 mb-1">
                           {item.icd10Primary && <span className="badge bg-light text-dark border">{item.icd10Primary}</span>}
                           {item.icd10ThaiMed && <span className="badge bg-info-subtle text-info-emphasis border">{item.icd10ThaiMed}</span>}
+                          {(Array.isArray(item.operations) ? item.operations : [])
+                            .map((op) => String(op?.icode || '').trim())
+                            .filter(Boolean)
+                            .map((code) => (
+                              <span
+                                key={code}
+                                className={`badge border ${
+                                  code === '3905558'
+                                    ? 'bg-warning-subtle text-warning-emphasis border-warning-subtle'
+                                    : 'bg-light text-secondary'
+                                }`}
+                                style={{ fontSize: '.68rem' }}
+                              >
+                                {code}
+                              </span>
+                            ))}
                         </div>
                         <div className="fw-bold text-success">{item.grandTotal.toFixed(2)} บาท</div>
                       </td>
