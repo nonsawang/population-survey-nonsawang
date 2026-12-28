@@ -264,6 +264,32 @@ const { pathToFileURL } = require('node:url');
   assert.ok(sql.includes('CREATE TABLE IF NOT EXISTS public.annual_health_screenings_2570'));
   assert.ok(sql.includes('ENABLE ROW LEVEL SECURITY'));
 
+  // 8. Regression: Buddhist Era birth_date parsing & 13-digit CID / full-population search
+  const babel = require('next/dist/compiled/babel/core');
+  const utilsUrl = pathToFileURL(path.join(__dirname, '../lib/utils.js')).href;
+  const utilsMod = await import(utilsUrl);
+  const expectedAge = utilsMod.calculateAge('1967-11-06');
+  assert.equal(typeof expectedAge, 'number');
+  assert.ok(expectedAge > 0);
+  assert.equal(utilsMod.calculateAge('2510-11-06'), expectedAge);
+  assert.equal(utilsMod.calculateAge('06/11/2510'), expectedAge);
+  assert.equal(utilsMod.parseBirthToISO('2510-11-06'), '1967-11-06');
+  assert.equal(utilsMod.parseBirthToISO('06/11/2510'), '1967-11-06');
+
+  const routePath = path.join(__dirname, '../app/api/health-screening-2570/route.js');
+  const routeSrc = fs.readFileSync(routePath, 'utf8');
+  assert.ok(routeSrc.includes('fetchAllPages(url, popPath, headers, 1000, 25)'), 'Must not truncate population at 8,000 rows');
+  assert.ok(routeSrc.includes('cid=eq.'), 'Exact 13-digit CID search must query PostgREST directly');
+  assert.doesNotThrow(
+    () => babel.parseSync(routeSrc, { filename: 'app/api/health-screening-2570/route.js', presets: [require.resolve('next/babel')] }),
+    'Babel parse failed for app/api/health-screening-2570/route.js'
+  );
+  const utilsSrc = fs.readFileSync(path.join(__dirname, '../lib/utils.js'), 'utf8');
+  assert.doesNotThrow(
+    () => babel.parseSync(utilsSrc, { filename: 'lib/utils.js', presets: [require.resolve('next/babel')] }),
+    'Babel parse failed for lib/utils.js'
+  );
+
   console.log('PASS: annual health screening 2570 (22 sections, age/sex targets, scoring, PP Special codes, print HTML & SQL migration)');
 })().catch((err) => {
   console.error(err);

@@ -95,11 +95,56 @@ function mergeDeepForm(base, incoming) {
   return out;
 }
 
-async function fetchAllPages(url, basePath, headers, pageSize = 1000, maxPages = 10) {
-  const all = [];
-  let offset = 0;
-  for (let i = 0; i < maxPages; i++) {
-    const sep = basePath.includes('?') ? '&' : '?';
+async function fetchAllPages(url, basePath, headers, pageSize = 1000, maxPages = 25) {
+  const sep = basePath.includes('?') ? '&' : '?';
+  const countHeaders = { ...headers, Prefer: 'count=exact' };
+  const firstRes = await fetch(`${url}${basePath}${sep}limit=${pageSize}&offset=0`, {
+    headers: countHeaders,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!firstRes.ok) return [];
+  const firstChunk = await firstRes.json();
+  if (!Array.isArray(firstChunk) || !firstChunk.length) return [];
+  if (firstChunk.length < pageSize) return firstChunk;
+
+  const contentRange = firstRes.headers?.get?.('content-range') || '';
+  const totalMatch = contentRange.match(/\/(\d+)$/);
+  const total = totalMatch ? Number(totalMatch[1]) : null;
+  const maxRows = maxPages * pageSize;
+
+  if (Number.isFinite(total) && total > pageSize) {
+    const cappedTotal = Math.min(total, maxRows);
+    const offsets = [];
+    for (let offset = pageSize; offset < cappedTotal; offset += pageSize) {
+      offsets.push(offset);
+    }
+    const all = [...firstChunk];
+    const batchSize = 6;
+    for (let i = 0; i < offsets.length; i += batchSize) {
+      const batch = offsets.slice(i, i + batchSize);
+      const chunks = await Promise.all(
+        batch.map(async (offset) => {
+          const res = await fetch(`${url}${basePath}${sep}limit=${pageSize}&offset=${offset}`, {
+            headers,
+            cache: 'no-store',
+            signal: AbortSignal.timeout(15000),
+          });
+          if (!res.ok) return [];
+          const chunk = await res.json();
+          return Array.isArray(chunk) ? chunk : [];
+        })
+      );
+      for (const chunk of chunks) {
+        if (chunk.length) all.push(...chunk);
+      }
+    }
+    return all;
+  }
+
+  const all = [...firstChunk];
+  let offset = pageSize;
+  for (let i = 1; i < maxPages; i++) {
     const res = await fetch(`${url}${basePath}${sep}limit=${pageSize}&offset=${offset}`, {
       headers,
       cache: 'no-store',
@@ -124,7 +169,7 @@ async function loadStatusMap(url, headers, personIds = null) {
       const encodedIds = personIds.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
       path += `&person_id=in.(${encodedIds})`;
     }
-    const rows = await fetchAllPages(url, path, headers, 1000, 6);
+    const rows = await fetchAllPages(url, path, headers, 1000, 20);
     for (const r of rows) {
       statusMap[r.person_id] = {
         screened: true,
@@ -148,7 +193,7 @@ async function loadStatusMap(url, headers, personIds = null) {
       const encodedIds = personIds.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
       logPath += `&target_id=in.(${encodedIds})`;
     }
-    const logs = await fetchAllPages(url, logPath, headers, 1000, 6);
+    const logs = await fetchAllPages(url, logPath, headers, 1000, 20);
     for (const row of logs) {
       const pid = row.target_id;
       if (!pid || statusMap[pid]) continue;
@@ -312,6 +357,10 @@ export async function GET(request) {
         return authResponse({ error: 'ไม่มีสิทธิ์ดูข้อมูลหมู่บ้านนี้' }, 403);
       }
 
+      const digitsOnlyQ = qNorm.replace(/\D/g, '');
+      const isExactCidSearch =
+        digitsOnlyQ.length === 13 && qNorm.replace(/[\s-]/g, '') === digitsOnlyQ;
+
       let popPath =
         '/rest/v1/population?select=person_id,cid,title,fname,lname,birth_date,moo,house,vhv,chronic,residency_type,person_discharge_id,status_model_version&order=moo.asc,house.asc,fname.asc';
       if (mooFilter) {
@@ -321,22 +370,30 @@ export async function GET(request) {
         popPath += `&moo=in.(${list})`;
       }
 
-      const [rawPop, statusMap] = await Promise.all([
-        fetchAllPages(url, popPath, headers, 1000, 8),
-        loadStatusMap(url, headers, null),
-      ]);
+      let rawPop;
+      let statusMap;
+      if (isExactCidSearch) {
+        popPath += `&cid=eq.${encodeURIComponent(digitsOnlyQ)}`;
+        rawPop = await fetchAllPages(url, popPath, headers, 100, 2);
+        const matchIds = rawPop.map((r) => r.person_id).filter(Boolean);
+        statusMap = matchIds.length > 0 ? await loadStatusMap(url, headers, matchIds) : {};
+      } else {
+        [rawPop, statusMap] = await Promise.all([
+          fetchAllPages(url, popPath, headers, 1000, 25),
+          loadStatusMap(url, headers, null),
+        ]);
+      }
 
       const activePeople = [];
       const villagesSet = new Set();
 
       for (const r of rawPop) {
-        if (!isActivePopulation(r)) continue;
+        if (isExactCidSearch ? Number(r.person_discharge_id) === 1 : !isActivePopulation(r)) continue;
         const p = mapPerson(r);
         if (p.moo) villagesSet.add(p.moo);
 
         if (qNorm) {
           const hay = `${p.fullname} ${p.cid} ${p.house} ม.${p.moo} ${p.vhv}`.toLowerCase();
-          const digitsOnlyQ = qNorm.replace(/\D/g, '');
           const cidMatch = digitsOnlyQ.length >= 4 && String(p.cid || '').includes(digitsOnlyQ);
           if (!hay.includes(qNorm) && !cidMatch) continue;
         }
