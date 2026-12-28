@@ -1,6 +1,7 @@
 const { randomUUID, createHash } = require('node:crypto');
 const { retryDeadlock } = require('./hosxp-deadlock-retry.cjs');
 const { resolveConfig } = require('./hosxp-thai-med-config.cjs');
+const { checkTempPersonLink, verifyLinkedIdentityMatch } = require('./hosxp-identity-link-helper.cjs');
 
 const guid = () => '{' + randomUUID().toUpperCase() + '}';
 
@@ -143,9 +144,10 @@ async function resolvePttype(db, patientPttype, cfg) {
   return fallback[0];
 }
 
-async function targetCheck(db, { person, record, today = null, cfg = resolveConfig() }) {
+async function targetCheck(db, { person, record, today = null, linkedIdentity = null, cfg = resolveConfig() }) {
   const pid = String(person?.person_id || '').trim();
-  if (!pid || pid.startsWith('P-')) return { status: 'TEMP_PERSON_NOT_ALLOWED' };
+  const tempCheck = checkTempPersonLink(pid, linkedIdentity);
+  if (!tempCheck.ok) return { status: tempCheck.status };
 
   const cid = String(person?.cid || '').trim();
   if (!validCid(cid)) return { status: 'INVALID_CID' };
@@ -198,6 +200,13 @@ async function targetCheck(db, { person, record, today = null, cfg = resolveConf
   if (!target.patient_hn || String(target.patient_hn) !== String(patient.hn)) {
     return { status: 'HN_LINK_CONFLICT' };
   }
+  const linkCheck = verifyLinkedIdentityMatch({
+    linkedIdentity,
+    cid,
+    hosxpPersonId: target.person_id,
+    hn: patient.hn,
+  });
+  if (!linkCheck.ok) return { status: linkCheck.status };
 
   const providerId = Number(record?.providerId || 9);
   const [provRows] = await db.execute(
@@ -220,7 +229,7 @@ async function targetCheck(db, { person, record, today = null, cfg = resolveConf
 
 async function writeThaiMedAttempt(
   db,
-  { person, record, revalidate = async () => {}, now = () => new Date(), cfg = resolveConfig() }
+  { person, record, linkedIdentity = null, revalidate = async () => {}, now = () => new Date(), cfg = resolveConfig() }
 ) {
   const pid = String(person?.person_id || '').trim();
   const screenDate = String(record?.screenDate || record?.screen_date || '').trim();
@@ -283,7 +292,7 @@ async function writeThaiMedAttempt(
     // 2. Revalidate approval + target check
     await revalidate();
     const at = stamp(now());
-    const check = await targetCheck(db, { person, record, today: at.date, cfg });
+    const check = await targetCheck(db, { person, record, today: at.date, linkedIdentity, cfg });
     if (check.status !== 'READY_TO_IMPORT') {
       fail(check.status, check);
     }

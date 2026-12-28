@@ -18,6 +18,7 @@ import {
 } from '@/lib/screening-referral.mjs';
 import { normalizeFitResult } from '@/lib/fit-screening-hosxp.mjs';
 import { normalizeVirusResult } from '@/lib/hep-screening-hosxp.mjs';
+import { isUnlinkedTempPerson, loadIdentityLinksMap } from '@/lib/identity-links-server.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -300,6 +301,7 @@ async function handleTrackerGet(request, url, headers) {
   const issuedMap = buildLatestByTypePerson(issuedRes.rows);
   const followupMap = buildLatestByTypePerson(followupRes.rows);
   const referSyncMap = buildLatestByTypePerson(referSyncRes.rows);
+  const linksMap = await loadIdentityLinksMap(url, headers.apikey, allPids);
   const todayIso = currentBangkokTodayIso();
 
   const allRows = [];
@@ -315,6 +317,8 @@ async function handleTrackerGet(request, url, headers) {
         followupLog: followupMap.get(k) || null,
         todayIso,
       }),
+      linkedHn: linksMap.get(pid)?.hn || '',
+      isUnlinkedTemp: isUnlinkedTempPerson(pid, linksMap),
       hosxpRefer: referSyncMap.get(k) || null,
     });
   }
@@ -332,6 +336,8 @@ async function handleTrackerGet(request, url, headers) {
         followupLog: followupMap.get(k) || null,
         todayIso,
       }),
+      linkedHn: linksMap.get(pid)?.hn || '',
+      isUnlinkedTemp: isUnlinkedTempPerson(pid, linksMap),
       hosxpRefer: referSyncMap.get(k) || null,
     });
   }
@@ -569,10 +575,13 @@ export async function POST(request) {
 
     if (action === 'approve_hosxp_referout') {
       if (personId.startsWith('P-')) {
-        return authResponse(
-          { error: 'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อนส่ง referout' },
-          400
-        );
+        const linksMap = await loadIdentityLinksMap(url, key, [personId]);
+        if (isUnlinkedTempPerson(personId, linksMap)) {
+          return authResponse(
+            { error: 'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อนส่ง referout' },
+            400
+          );
+        }
       }
       const details = {
         type,

@@ -1,6 +1,7 @@
 const { randomUUID, createHash } = require('node:crypto');
 const { retryDeadlock } = require('./hosxp-deadlock-retry.cjs');
 const defaultCfg = require('./hosxp-screening2570-config.cjs');
+const { checkTempPersonLink, verifyLinkedIdentityMatch } = require('./hosxp-identity-link-helper.cjs');
 const { buildDmhtPayload, writeDmhtInTransaction } = require('./hosxp-screening2570-dmht.cjs');
 
 const POLICY = 'screening2570-visit-20261214';
@@ -230,11 +231,13 @@ async function targetCheck(
     outlierIssues = [],
     snapshot = null,
     today = null,
+    linkedIdentity = null,
     cfg = defaultCfg,
   }
 ) {
   const pid = String(person?.person_id || '').trim();
-  if (!pid || pid.startsWith('P-')) return { status: 'TEMP_PERSON_NOT_ALLOWED' };
+  const tempCheck = checkTempPersonLink(pid, linkedIdentity);
+  if (!tempCheck.ok) return { status: tempCheck.status };
 
   const cid = String(person?.cid || '').trim();
   if (!validCid(cid)) return { status: 'INVALID_CID' };
@@ -310,6 +313,13 @@ async function targetCheck(
   if (!target.patient_hn || String(target.patient_hn) !== String(patient.hn)) {
     return { status: 'HN_LINK_CONFLICT' };
   }
+  const linkCheck = verifyLinkedIdentityMatch({
+    linkedIdentity,
+    cid,
+    hosxpPersonId: target.person_id,
+    hn: patient.hn,
+  });
+  if (!linkCheck.ok) return { status: linkCheck.status };
 
   // Always join ovst + pp_special_type because native HOSxP entries frequently leave pp_special.pp_special_code empty.
   const [existingPp] = await db.execute(
@@ -464,6 +474,7 @@ async function writeScreening2570Attempt(
     formData = null,
     outlierIssues = [],
     snapshot = null,
+    linkedIdentity = null,
     revalidate = async () => {},
     now = () => new Date(),
     cfg = defaultCfg,
@@ -522,6 +533,7 @@ async function writeScreening2570Attempt(
       outlierIssues,
       snapshot,
       today: at.date,
+      linkedIdentity,
       cfg,
     });
     if (check.status !== 'READY_TO_IMPORT') {

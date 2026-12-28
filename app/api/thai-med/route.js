@@ -14,6 +14,7 @@ import {
   parseThaiMedCloseIntentRow,
 } from '@/lib/thai-med-service.mjs';
 import { filterBatchApprovableThaiMed } from '@/lib/queue-quick-filters.mjs';
+import { isUnlinkedTempPerson, loadIdentityLinksMap } from '@/lib/identity-links-server.mjs';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -155,18 +156,24 @@ export async function GET(request) {
       }
 
       const pids = [...new Set([...latestSvcByKey.values()].map((r) => r.personId).filter(Boolean))];
-      const popMap = new Map();
-      for (let i = 0; i < pids.length; i += 100) {
-        const chunk = pids.slice(i, i + 100);
-        const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
-        const pRes = await fetchJson(
-          `${url}/rest/v1/population?person_id=in.(${encodeURIComponent(inList)})&select=person_id,cid,title,fname,lname,birth_date,moo,house`,
-          { headers }
-        );
-        if (pRes.ok && Array.isArray(pRes.body)) {
-          for (const p of pRes.body) popMap.set(p.person_id, p);
-        }
-      }
+      const [popMap, linksMap] = await Promise.all([
+        (async () => {
+          const map = new Map();
+          for (let i = 0; i < pids.length; i += 100) {
+            const chunk = pids.slice(i, i + 100);
+            const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+            const pRes = await fetchJson(
+              `${url}/rest/v1/population?person_id=in.(${encodeURIComponent(inList)})&select=person_id,cid,title,fname,lname,birth_date,moo,house`,
+              { headers }
+            );
+            if (pRes.ok && Array.isArray(pRes.body)) {
+              for (const p of pRes.body) map.set(p.person_id, p);
+            }
+          }
+          return map;
+        })(),
+        loadIdentityLinksMap(url, key, pids),
+      ]);
 
       const counts = { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, outreach: 0 };
       const villageSet = new Set();
@@ -201,9 +208,12 @@ export async function GET(request) {
           closeByKey.get(k) ||
           null;
 
+        const linkRow = linksMap.get(rec.personId) || null;
         items.push({
           key: k,
           personId: rec.personId,
+          linkedHn: linkRow?.hn || '',
+          isUnlinkedTemp: isUnlinkedTempPerson(rec.personId, linksMap),
           fullname,
           age: computeAge(pop.birth_date),
           house: pop.house || '-',
@@ -500,7 +510,9 @@ export async function POST(request) {
     const headers = headersFor(key);
 
     if (action === 'batch_approve') {
-      const { valid, skippedTemp } = filterBatchApprovableThaiMed(body?.items, 100);
+      const rawIds = (Array.isArray(body?.items) ? body.items : []).map((it) => it?.personId);
+      const linksMap = await loadIdentityLinksMap(url, key, rawIds);
+      const { valid, skippedTemp } = filterBatchApprovableThaiMed(body?.items, 100, new Set(linksMap.keys()));
       if (valid.length === 0) {
         return authResponse(
           {
@@ -565,10 +577,13 @@ export async function POST(request) {
         return authResponse({ error: 'ข้อมูลไม่ครบถ้วนหรือไม่ถูกต้อง' }, 400);
       }
       if (action === 'approve' && personId.startsWith('P-')) {
-        return authResponse(
-          { error: 'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อน' },
-          400
-        );
+        const linksMap = await loadIdentityLinksMap(url, key, [personId]);
+        if (isUnlinkedTempPerson(personId, linksMap)) {
+          return authResponse(
+            { error: 'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อน' },
+            400
+          );
+        }
       }
       const popRes = await fetchJson(
         `${url}/rest/v1/population?person_id=eq.${encodeURIComponent(personId)}&select=person_id,cid&limit=1`,

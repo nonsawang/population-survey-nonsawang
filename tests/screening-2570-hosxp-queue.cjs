@@ -277,6 +277,9 @@ function stripModuleSyntax(src) {
   ];
 
   const src = stripModuleSyntax(read('app/api/health-screening-2570/hosxp-queue/route.js'));
+  const identityLinksMod = await import(
+    pathToFileURL(path.join(root, 'lib/identity-links-server.mjs')).href
+  );
   const ctx = vm.createContext({
     Response,
     URL,
@@ -284,6 +287,7 @@ function stripModuleSyntax(src) {
     AbortSignal,
     ...screenMod,
     ...hosxpMod,
+    ...identityLinksMod,
     authResponse: (b, s = 200) => Response.json(b, { status: s }),
     currentUser: async () =>
       authNull

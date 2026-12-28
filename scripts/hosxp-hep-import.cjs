@@ -14,6 +14,7 @@ const {
   targetCheck,
   writeHepVisit,
 } = require('./hosxp-hep-writer.cjs');
+const { fetchIdentityLinksMap } = require('./hosxp-identity-link-helper.cjs');
 
 const FISCAL_YEAR_2570 = 2570;
 
@@ -25,6 +26,8 @@ const CONFLICT_LABELS_TH = Object.freeze({
   SCREENING_RECORD_NOT_FOUND: 'ไม่พบข้อมูลผลคัดกรอง HBV/HCV ในฐานข้อมูล',
   TEMP_PERSON_NOT_ALLOWED:
     'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและรวมรหัสใน HOSxP ก่อน',
+  IDENTITY_LINK_CHANGED:
+    'ข้อมูลผูก HN ใน person_identity_links ไม่ตรงกับฐานข้อมูล HOSxP',
   INVALID_CID: 'เลขบัตรประชาชน 13 หลักไม่ถูกต้องตามหลักเกณฑ์',
   DUPLICATE_SOURCE_CID: 'พบเลขบัตรประชาชนซ้ำในฐานข้อมูลสำรวจ',
   SNAPSHOT_DUPLICATE_CID: 'พบเลขบัตรประชาชนซ้ำใน Snapshot HOSxP',
@@ -130,7 +133,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
   }
 
   const targetIds = approvedEntries.map(([pid]) => pid);
-  const [detailLogs, tableS4Rows, fallbackS4Logs, popRows, vhvRows] = await Promise.all([
+  const [detailLogs, tableS4Rows, fallbackS4Logs, popRows, vhvRows, linksMap] = await Promise.all([
     readSupabase(
       source
         .from('activity_logs')
@@ -310,6 +313,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
       personId: pid,
       approval,
       person,
+      linkedIdentity: linksMap.get(pid) || null,
       snapshot,
       screenDate,
       hbvResult,
@@ -527,6 +531,7 @@ async function runImport(config, args = process.argv, deps = {}) {
             hcvResult: c.hcvResult,
             servicePlaceTypeId: c.servicePlaceTypeId,
             allowAnnualRepeat: c.allowAnnualRepeat,
+            linkedIdentity: c.linkedIdentity || null,
             snapshot: c.snapshot,
             today,
             checkLedger: Boolean(preflight.ledgerInstalled),
@@ -583,6 +588,7 @@ async function runImport(config, args = process.argv, deps = {}) {
           hcvResult: c.hcvResult,
           servicePlaceTypeId: c.servicePlaceTypeId,
           allowAnnualRepeat: c.allowAnnualRepeat,
+          linkedIdentity: c.linkedIdentity || null,
           snapshot: c.snapshot,
           revalidate,
           cfg,

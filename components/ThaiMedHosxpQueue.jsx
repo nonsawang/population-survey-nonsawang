@@ -109,8 +109,10 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
     openPrintWindow(buildThaiMedAppointmentSlipHtml({ person, record: item, summary }));
   };
 
+  const isTempBlocked = (it) =>
+    Boolean(it?.isUnlinkedTemp ?? (String(it?.personId || '').startsWith('P-') && !it?.linkedHn));
   const selectableItems = items.filter(
-    (it) => ['draft', 'failed'].includes(it.queueStatus) && !String(it.personId || '').startsWith('P-')
+    (it) => ['draft', 'failed'].includes(it.queueStatus) && !isTempBlocked(it)
   );
   const allSelectableChecked =
     selectableItems.length > 0 && selectableItems.every((it) => selectedKeys.has(it.key));
@@ -139,7 +141,7 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
   const submitBatchApprove = async () => {
     if (!canMutate || batchBusy || selectedKeys.size === 0) return;
     const payloadItems = items
-      .filter((it) => selectedKeys.has(it.key) && ['draft', 'failed'].includes(it.queueStatus) && !String(it.personId || '').startsWith('P-'))
+      .filter((it) => selectedKeys.has(it.key) && ['draft', 'failed'].includes(it.queueStatus) && !isTempBlocked(it))
       .map((it) => ({ personId: it.personId, screenDate: it.screenDate }));
     if (payloadItems.length === 0) return;
     setBatchBusy(true);
@@ -412,7 +414,7 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
                 {items.map((item) => {
                   const meta = STATUS_META[item.queueStatus] || STATUS_META.draft;
                   const provName = THAI_MED_PROVIDERS.find((p) => p.id === item.providerId)?.short || '-';
-                  const canSelect = ['draft', 'failed'].includes(item.queueStatus) && !String(item.personId || '').startsWith('P-');
+                  const canSelect = ['draft', 'failed'].includes(item.queueStatus) && !isTempBlocked(item);
                   return (
                     <tr key={item.key}>
                       {canMutate && (
@@ -447,6 +449,11 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
                           <span className="badge bg-light text-secondary border" style={{ fontSize: '.68rem' }}>
                             ผู้ทำ: {provName}
                           </span>
+                          {item.linkedHn && (
+                            <span className="badge bg-success-subtle text-success border border-success-subtle" style={{ fontSize: '.68rem' }}>
+                              🔗 ผูก HN: {item.linkedHn}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td>
@@ -508,7 +515,7 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
                             <button
                               type="button"
                               className="btn btn-sm btn-primary rounded-pill fw-bold"
-                              disabled={busyKey === item.key || item.personId.startsWith('P-')}
+                              disabled={busyKey === item.key || isTempBlocked(item)}
                               onClick={() => submitAction(item, 'approve')}
                             >
                               {busyKey === item.key ? 'กำลังส่ง…' : '🚀 อนุมัติส่ง LAN'}

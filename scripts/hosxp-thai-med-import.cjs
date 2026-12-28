@@ -10,9 +10,11 @@ const { requireServiceKey, isAllowedSourceUrl } = require('./lan-service-key.cjs
 const { resolveConfig } = require('./hosxp-thai-med-config.cjs');
 const { inspect } = require('./hosxp-thai-med-preflight.cjs');
 const { stamp, maskCid, targetCheck, writeThaiMedVisit } = require('./hosxp-thai-med-writer.cjs');
+const { fetchIdentityLinksMap } = require('./hosxp-identity-link-helper.cjs');
 
 const CONFLICT_LABELS_TH = Object.freeze({
   TEMP_PERSON_NOT_ALLOWED: 'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อน',
+  IDENTITY_LINK_CHANGED: 'ข้อมูลผูก HN ใน person_identity_links ไม่ตรงกับฐานข้อมูล HOSxP',
   INVALID_CID: 'เลขบัตรประชาชน 13 หลักไม่ถูกต้อง',
   INVALID_SCREEN_DATE: 'วันที่ให้บริการไม่ถูกต้องหรือเกินวันที่ปัจจุบัน',
   EMPTY_SERVICE_NOT_ALLOWED: 'ต้องมีอย่างน้อย 1 หัตถการ หรือ 1 รายการยาสมุนไพร',
@@ -92,7 +94,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
   const sliced = approvedEntries.slice(0, limit);
   const pids = [...new Set(sliced.map((e) => e.personId))];
 
-  const [{ data: popRows, error: pErr }, { data: svcRows, error: svcErr }] = await Promise.all([
+  const [{ data: popRows, error: pErr }, { data: svcRows, error: svcErr }, linksMap] = await Promise.all([
     source
       .from('population')
       .select('person_id,cid,title,fname,lname,birth_date')
@@ -105,6 +107,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .limit(1000),
+    fetchIdentityLinksMap(source, pids),
   ]);
   if (pErr || svcErr) throw new Error('SOURCE_READ_FAILED');
 
@@ -124,6 +127,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
       personId: entry.personId,
       screenDate: entry.screenDate,
       person: popMap.get(entry.personId) || { person_id: entry.personId },
+      linkedIdentity: linksMap.get(entry.personId) || null,
       record: latestSvcByKey.get(entry.key) || null,
     }))
     .filter((c) => Boolean(c.record));
@@ -195,6 +199,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
           person: c.person,
           record: c.record,
           today,
+          linkedIdentity: c.linkedIdentity || null,
           cfg,
         });
         results.push({
@@ -211,6 +216,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
         const res = await writeThaiMedVisit(db, {
           person: c.person,
           record: c.record,
+          linkedIdentity: c.linkedIdentity || null,
           cfg,
           revalidate: async () => {
             const { data: latestRows } = await source

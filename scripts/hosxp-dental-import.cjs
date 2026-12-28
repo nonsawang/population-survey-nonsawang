@@ -10,9 +10,11 @@ const { requireServiceKey, isAllowedSourceUrl } = require('./lan-service-key.cjs
 const { resolveConfig } = require('./hosxp-dental-config.cjs');
 const { inspect } = require('./hosxp-dental-preflight.cjs');
 const { stamp, targetCheck, writeDentalVisit } = require('./hosxp-dental-writer.cjs');
+const { fetchIdentityLinksMap } = require('./hosxp-identity-link-helper.cjs');
 
 const CONFLICT_LABELS_TH = Object.freeze({
   TEMP_PERSON_NOT_ALLOWED: 'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและรวมรหัสใน HOSxP ก่อน',
+  IDENTITY_LINK_CHANGED: 'ข้อมูลผูก HN ใน person_identity_links ไม่ตรงกับฐานข้อมูล HOSxP',
   INVALID_CID: 'เลขบัตรประชาชน 13 หลักไม่ถูกต้องตามหลักเกณฑ์',
   INVALID_SCREEN_DATE: 'วันที่ตรวจฟันไม่ถูกต้องหรือเกินวันที่ปัจจุบัน',
   PERSON_NOT_FOUND: 'ไม่พบเลขบัตรประชาชนในตาราง person ของ HOSxP',
@@ -57,10 +59,13 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
   if (!records || records.length === 0) return { candidates: [], tableMissing: false };
 
   const pids = [...new Set(records.map((r) => r.person_id).filter(Boolean))];
-  const { data: popRows, error: pErr } = await source
-    .from('population')
-    .select('person_id,cid,title,fname,lname,birth_date')
-    .in('person_id', pids);
+  const [{ data: popRows, error: pErr }, linksMap] = await Promise.all([
+    source
+      .from('population')
+      .select('person_id,cid,title,fname,lname,birth_date')
+      .in('person_id', pids),
+    fetchIdentityLinksMap(source, pids),
+  ]);
   if (pErr) throw new Error('SOURCE_READ_FAILED');
 
   const popMap = new Map((popRows || []).map((p) => [p.person_id, p]));
@@ -70,6 +75,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
     screenDate: record.screen_date,
     record,
     person: popMap.get(record.person_id) || { person_id: record.person_id },
+    linkedIdentity: linksMap.get(record.person_id) || null,
   }));
 
   return { candidates, tableMissing: false };
@@ -126,7 +132,13 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
 
     for (const c of candidates) {
       if (!isWrite) {
-        const chk = await targetCheck(db, { person: c.person, record: c.record, today, cfg });
+        const chk = await targetCheck(db, {
+          person: c.person,
+          record: c.record,
+          today,
+          linkedIdentity: c.linkedIdentity || null,
+          cfg,
+        });
         results.push({
           personId: c.personId,
           screenDate: c.screenDate,
@@ -141,6 +153,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
         const res = await writeDentalVisit(db, {
           person: c.person,
           record: c.record,
+          linkedIdentity: c.linkedIdentity || null,
           cfg,
           revalidate: async () => {
             const { data: cur } = await source

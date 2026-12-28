@@ -1,6 +1,7 @@
 const { randomUUID, createHash } = require('node:crypto');
 const { retryDeadlock } = require('./hosxp-deadlock-retry.cjs');
 const defaultCfg = require('./hosxp-hep-config.cjs');
+const { checkTempPersonLink, verifyLinkedIdentityMatch } = require('./hosxp-identity-link-helper.cjs');
 
 const POLICY = 'hep-visit-20261217';
 
@@ -220,11 +221,13 @@ async function targetCheck(
     today = stamp().date,
     checkLedger = true,
     allowAnnualRepeat = false,
+    linkedIdentity = null,
     cfg = defaultCfg,
   }
 ) {
   const pid = String(person?.person_id || '').trim();
-  if (!pid || pid.startsWith('P-')) return { status: 'TEMP_PERSON_NOT_ALLOWED' };
+  const tempCheck = checkTempPersonLink(pid, linkedIdentity);
+  if (!tempCheck.ok) return { status: tempCheck.status };
 
   const cid = String(person?.cid || '').trim();
   if (!validCid(cid)) return { status: 'INVALID_CID' };
@@ -296,6 +299,13 @@ async function targetCheck(
   if (!hn || !target.patient_hn || String(target.patient_hn).trim() !== hn) {
     return { status: 'HN_LINK_CONFLICT' };
   }
+  const linkCheck = verifyLinkedIdentityMatch({
+    linkedIdentity,
+    cid,
+    hosxpPersonId: target.person_id,
+    hn,
+  });
+  if (!linkCheck.ok) return { status: linkCheck.status };
 
   const hosxpVhv = await isHosxpVhv(db, target.person_id);
   const effectiveAnnualRepeat = Boolean(allowAnnualRepeat || hosxpVhv);
@@ -467,6 +477,7 @@ async function writeHepVisitAttempt(
     hcvResult = '',
     servicePlaceTypeId = defaultCfg.mapping.defaultServicePlaceTypeId,
     allowAnnualRepeat = false,
+    linkedIdentity = null,
     snapshot = null,
     revalidate = async () => {},
     now = () => new Date(),
@@ -577,6 +588,7 @@ async function writeHepVisitAttempt(
       today: at.date,
       checkLedger: true,
       allowAnnualRepeat,
+      linkedIdentity,
       cfg,
     });
     if (check.status !== 'READY_TO_IMPORT') {

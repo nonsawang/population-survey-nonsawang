@@ -10,10 +10,12 @@ const { requireServiceKey, isAllowedSourceUrl } = require('./lan-service-key.cjs
 const { resolveConfig } = require('./hosxp-referout-config.cjs');
 const { inspect } = require('./hosxp-referout-preflight.cjs');
 const { maskCid, targetCheck, writeReferout } = require('./hosxp-referout-writer.cjs');
+const { fetchIdentityLinksMap } = require('./hosxp-identity-link-helper.cjs');
 
 const CONFLICT_LABELS_TH = Object.freeze({
   INVALID_REFERRAL_TYPE: 'ประเภทการส่งต่อต้องเป็น FIT หรือ HEP เท่านั้น',
   TEMP_PERSON_NOT_ALLOWED: 'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อน',
+  IDENTITY_LINK_CHANGED: 'ข้อมูลผูก HN ใน person_identity_links ไม่ตรงกับฐานข้อมูล HOSxP',
   INVALID_CID: 'เลขบัตรประชาชน 13 หลักไม่ถูกต้อง',
   PATIENT_NOT_FOUND: 'ไม่พบเลขบัตรประชาชนนี้ในตาราง patient ของ HOSxP',
   DUPLICATE_PATIENT_CID: 'พบเลขบัตรประชาชนซ้ำในตาราง patient ของ HOSxP',
@@ -128,6 +130,7 @@ async function fetchApprovedCandidates(source, { personId = null, type = null, l
     hepSyncMap,
     hepDetailMap,
     fitPrepRes,
+    linksMap,
   ] = await Promise.all([
     source
       .from('population')
@@ -143,6 +146,7 @@ async function fetchApprovedCandidates(source, { personId = null, type = null, l
       .in('person_id', pids)
       .order('prepared_at', { ascending: false })
       .limit(500),
+    fetchIdentityLinksMap(source, pids),
   ]);
   if (popErr) throw new Error('SOURCE_READ_FAILED');
 
@@ -198,6 +202,7 @@ async function fetchApprovedCandidates(source, { personId = null, type = null, l
       type: entry.type,
       vn,
       person,
+      linkedIdentity: linksMap.get(entry.personId) || null,
       referral: {
         screenDate,
         appointmentDate: String(followup.appointmentDate || issued.appointmentDate || '').trim(),
@@ -277,6 +282,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
           person: c.person,
           vn: c.vn,
           screenDate: c.referral.screenDate,
+          linkedIdentity: c.linkedIdentity || null,
           cfg,
         });
         results.push({
@@ -297,6 +303,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
           person: c.person,
           referral: c.referral,
           vn: c.vn,
+          linkedIdentity: c.linkedIdentity || null,
           cfg,
           revalidate: async () => {
             const latestMap = await fetchLatestByTypePerson(source, 'SCREENING_REFERRAL_HOSXP_SYNC', {

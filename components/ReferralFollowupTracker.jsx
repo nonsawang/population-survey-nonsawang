@@ -524,9 +524,12 @@ export default function ReferralFollowupTracker({ user }) {
                                 <button
                                   type="button"
                                   className="btn btn-sm btn-outline-success rounded-pill fw-semibold"
-                                  disabled={busyReferKey === row.key || row.personId.startsWith('P-')}
+                                  disabled={
+                                    busyReferKey === row.key ||
+                                    Boolean(row.isUnlinkedTemp ?? (row.personId.startsWith('P-') && !row.linkedHn))
+                                  }
                                   title={
-                                    row.personId.startsWith('P-')
+                                    Boolean(row.isUnlinkedTemp ?? (row.personId.startsWith('P-') && !row.linkedHn))
                                       ? 'ต้องขึ้นทะเบียนและออก HN ใน HOSxP ก่อน'
                                       : 'อนุมัติให้เครื่อง LAN เขียนตาราง referout (43 แฟ้ม REFER_HISTORY)'
                                   }

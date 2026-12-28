@@ -429,6 +429,11 @@ export default function DentalScreeningHosxpQueue({ user, onQueueMutated }) {
                               บัญชี 1: เด็ก {item.age} ปี
                             </span>
                           )}
+                          {item.linkedHn && (
+                            <span className="badge bg-success-subtle text-success border border-success-subtle">
+                              🔗 ผูก HN: {item.linkedHn}
+                            </span>
+                          )}
                           {item.isTempPerson && (
                             <span className="badge bg-danger-subtle text-danger border border-danger-subtle">
                               รหัสชั่วคราว P-... (ต้องรวมรหัสก่อน)

@@ -12,6 +12,7 @@ import {
   assessScreening2570ForHosxp,
   isValidThaiCid,
 } from '@/lib/screening-2570-hosxp.mjs';
+import { isUnlinkedTempPerson, loadIdentityLinksMap } from '@/lib/identity-links-server.mjs';
 
 export const dynamic = 'force-dynamic';
 
@@ -216,6 +217,7 @@ export async function GET(request) {
       }
     }
 
+    const linksMap = await loadIdentityLinksMap(url, key, [...recordsMap.keys()]);
     const villagesSet = new Set();
     const assessedAll = [];
     for (const [pid, rec] of recordsMap.entries()) {
@@ -229,6 +231,7 @@ export async function GET(request) {
         person,
         record: rec,
         syncState: syncMap.get(pid) || null,
+        linkedHn: linksMap.get(pid)?.hn || '',
       });
       if (item.moo) villagesSet.add(item.moo);
       assessedAll.push(item);
@@ -366,14 +369,18 @@ export async function POST(request) {
   }
 
   if (['mark_synced', 'approve_for_lan'].includes(action) && personIds.some((id) => id.startsWith('P-'))) {
-    return authResponse(
-      {
-        ok: false,
-        error:
-          'ไม่สามารถยืนยันส่ง HOSxP ให้รหัสชั่วคราว P-... ได้ กรุณาขึ้นทะเบียนและรวมรหัสก่อน',
-      },
-      400
-    );
+    const { url: lUrl, key: lKey } = databaseConfig(true);
+    const postLinksMap = await loadIdentityLinksMap(lUrl, lKey, personIds);
+    if (personIds.some((id) => isUnlinkedTempPerson(id, postLinksMap))) {
+      return authResponse(
+        {
+          ok: false,
+          error:
+            'ไม่สามารถยืนยันส่ง HOSxP ให้รหัสชั่วคราว P-... ได้ กรุณาขึ้นทะเบียนและรวมรหัสก่อน',
+        },
+        400
+      );
+    }
   }
 
   const hosxpVn = String(body?.hosxpVn || '').trim().slice(0, 40);

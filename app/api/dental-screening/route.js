@@ -17,6 +17,7 @@ import {
   normalizeGumSextants,
   normalizeTeethMap,
 } from '@/lib/dental-screening.mjs';
+import { isUnlinkedTempPerson, loadIdentityLinksMap } from '@/lib/identity-links-server.mjs';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -279,24 +280,31 @@ export async function GET(request) {
 
     const rawRows = Array.isArray(dRes.body) ? dRes.body : [];
     const personIds = [...new Set(rawRows.map((r) => r.person_id).filter(Boolean))];
-    const popMap = new Map();
-    for (let i = 0; i < personIds.length; i += 200) {
-      const chunk = personIds.slice(i, i + 200);
-      const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
-      const pRes = await fetchJson(
-        `${baseUrl}/rest/v1/population?select=person_id,cid,title,fname,lname,birth_date,house,moo&person_id=in.(${encodeURIComponent(inList)})`,
-        { headers }
-      );
-      if (pRes.ok && Array.isArray(pRes.body)) {
-        for (const p of pRes.body) popMap.set(p.person_id, p);
-      }
-    }
+    const [popMap, linksMap] = await Promise.all([
+      (async () => {
+        const map = new Map();
+        for (let i = 0; i < personIds.length; i += 200) {
+          const chunk = personIds.slice(i, i + 200);
+          const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+          const pRes = await fetchJson(
+            `${baseUrl}/rest/v1/population?select=person_id,cid,title,fname,lname,birth_date,house,moo&person_id=in.(${encodeURIComponent(inList)})`,
+            { headers }
+          );
+          if (pRes.ok && Array.isArray(pRes.body)) {
+            for (const p of pRes.body) map.set(p.person_id, p);
+          }
+        }
+        return map;
+      })(),
+      loadIdentityLinksMap(baseUrl, cfg.key, personIds),
+    ]);
 
     const counts = { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, tempPersonBlocked: 0 };
     const enriched = rawRows.map((r) => {
       const p = popMap.get(r.person_id);
+      const linkRow = linksMap.get(r.person_id) || null;
       const age = p ? calculateAge(p.birth_date) : null;
-      const isTempPerson = String(r.person_id || '').startsWith('P-');
+      const isTempPerson = String(r.person_id || '').startsWith('P-') && !linkRow;
       const st = r.hosxp_sync_status || 'draft';
       counts.total += 1;
       if (counts[st] !== undefined) counts[st] += 1;
@@ -311,6 +319,7 @@ export async function GET(request) {
         moo: p?.moo || '',
         house: p?.house || '',
         isTempPerson,
+        linkedHn: linkRow?.hn || '',
         hasPersonScreenAge: age === 3 || age === 12,
       };
     });
@@ -381,8 +390,13 @@ export async function POST(request) {
       return authResponse({ error: 'ตรวจสอบรายการที่เลือกไม่สำเร็จ' }, 502);
     }
     const rows = Array.isArray(selRes.body) ? selRes.body : [];
+    const linksMap = await loadIdentityLinksMap(
+      baseUrl,
+      cfg.key,
+      rows.map((r) => r.person_id)
+    );
     const eligibleIds = rows
-      .filter((r) => !String(r.person_id || '').startsWith('P-') && r.hosxp_sync_status !== 'synced')
+      .filter((r) => !isUnlinkedTempPerson(r.person_id, linksMap) && r.hosxp_sync_status !== 'synced')
       .map((r) => r.id);
     if (eligibleIds.length === 0) {
       return authResponse(
@@ -615,84 +629,6 @@ export async function POST(request) {
     });
 
     return authResponse({ ok: true, record: saved });
-  }
-
-  if (action === 'queue') {
-    const statusFilter = String(searchParams.get('status') || 'all').trim();
-    const moo = normalizeDigits(searchParams.get('moo') || '');
-    const ageGroup = String(searchParams.get('ageGroup') || 'all').trim();
-    const dateFrom = String(searchParams.get('dateFrom') || '').trim();
-    const dateTo = String(searchParams.get('dateTo') || '').trim();
-    const q = normalizeDigits(searchParams.get('q') || '').toLowerCase();
-
-    const dRes = await fetchJson(
-      `${baseUrl}/rest/v1/dental_screenings?select=*&order=screen_date.desc,updated_at.desc&limit=1000`,
-      { headers }
-    );
-    if (!dRes.ok) {
-      if (isMissingTable(dRes.status, dRes.body)) {
-        return authResponse({
-          ok: true,
-          tableReady: false,
-          counts: { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, tempPersonBlocked: 0 },
-          items: [],
-        });
-      }
-      return authResponse({ error: 'โหลดคิวตรวจฟันไม่สำเร็จ' }, 502);
-    }
-
-    const rawRows = Array.isArray(dRes.body) ? dRes.body : [];
-    const personIds = [...new Set(rawRows.map((r) => r.person_id).filter(Boolean))];
-    const popMap = new Map();
-    for (let i = 0; i < personIds.length; i += 200) {
-      const chunk = personIds.slice(i, i + 200);
-      const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
-      const pRes = await fetchJson(
-        `${baseUrl}/rest/v1/population?select=person_id,cid,title,fname,lname,birth_date,house,moo&person_id=in.(${encodeURIComponent(inList)})`,
-        { headers }
-      );
-      if (pRes.ok && Array.isArray(pRes.body)) {
-        for (const p of pRes.body) popMap.set(p.person_id, p);
-      }
-    }
-
-    const counts = { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, tempPersonBlocked: 0 };
-    const enriched = rawRows.map((r) => {
-      const p = popMap.get(r.person_id);
-      const age = p ? calculateAge(p.birth_date) : null;
-      const isTempPerson = String(r.person_id || '').startsWith('P-');
-      const st = r.hosxp_sync_status || 'draft';
-      counts.total += 1;
-      if (counts[st] !== undefined) counts[st] += 1;
-      if (isTempPerson) counts.tempPersonBlocked += 1;
-
-      const name = p ? `${p.title || ''}${p.fname || ''} ${p.lname || ''}`.trim() : r.person_id;
-      return {
-        ...r,
-        name,
-        cid: p?.cid || '',
-        age,
-        moo: p?.moo || '',
-        house: p?.house || '',
-        isTempPerson,
-        hasPersonScreenAge: age === 3 || age === 12,
-      };
-    });
-
-    const items = enriched.filter((item) => {
-      if (statusFilter !== 'all' && item.hosxp_sync_status !== statusFilter) return false;
-      if (moo && String(item.moo) !== moo) return false;
-      if (!matchesAgeGroup(item.age, ageGroup)) return false;
-      if (dateFrom && item.screen_date < dateFrom) return false;
-      if (dateTo && item.screen_date > dateTo) return false;
-      if (q) {
-        const hay = `${item.person_id} ${item.name} ${item.house} ${item.cid}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-
-    return authResponse({ ok: true, tableReady: true, counts, items });
   }
 
   return authResponse({ error: 'ไม่รองรับคำสั่งนี้' }, 400);

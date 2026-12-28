@@ -249,6 +249,9 @@ function stripModuleSyntax(src) {
   const mockSyncLogs = [];
 
   const routeSrc = stripModuleSyntax(read('app/api/hep-screening/route.js'));
+  const identityLinksMod = await import(
+    pathToFileURL(path.join(root, 'lib/identity-links-server.mjs')).href
+  );
   const ctx = vm.createContext({
     Response,
     URL,
@@ -257,6 +260,7 @@ function stripModuleSyntax(src) {
     ...screen2570Mod,
     ...hosxp2570Mod,
     ...hepMod,
+    ...identityLinksMod,
     authResponse: (b, s = 200) => Response.json(b, { status: s }),
     currentUser: async () =>
       authNull

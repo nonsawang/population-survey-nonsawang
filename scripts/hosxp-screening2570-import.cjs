@@ -16,6 +16,7 @@ const {
   writeScreening2570,
 } = require('./hosxp-screening2570-writer.cjs');
 const { buildDmhtPayload } = require('./hosxp-screening2570-dmht.cjs');
+const { fetchIdentityLinksMap } = require('./hosxp-identity-link-helper.cjs');
 
 const CONFLICT_LABELS_TH = Object.freeze({
   SOURCE_EDITED_AFTER_APPROVAL:
@@ -23,6 +24,8 @@ const CONFLICT_LABELS_TH = Object.freeze({
   SCREENING_RECORD_NOT_FOUND: 'ไม่พบข้อมูลผลคัดกรอง 2570 ในฐานข้อมูล',
   TEMP_PERSON_NOT_ALLOWED:
     'ยังเป็นรหัสชั่วคราว P-... ต้องขึ้นทะเบียนและรวมรหัสใน HOSxP ก่อน',
+  IDENTITY_LINK_CHANGED:
+    'ข้อมูลผูก HN ใน person_identity_links ไม่ตรงกับฐานข้อมูล HOSxP',
   INVALID_CID: 'เลขบัตรประชาชน 13 หลักไม่ถูกต้องตามหลักเกณฑ์',
   DUPLICATE_SOURCE_CID: 'พบเลขบัตรประชาชนซ้ำในฐานข้อมูลสำรวจ',
   SNAPSHOT_DUPLICATE_CID: 'พบเลขบัตรประชาชนซ้ำใน Snapshot HOSxP',
@@ -150,7 +153,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
   }
 
   const targetIds = approvedEntries.map(([pid]) => pid);
-  const [tableRows, fallbackLogs, popRows] = await Promise.all([
+  const [tableRows, fallbackLogs, popRows, linksMap] = await Promise.all([
     readOptionalTable(
       source
         .from('annual_health_screenings_2570')
@@ -175,6 +178,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
         .select('person_id,cid,title,fname,lname,birth_date')
         .in('person_id', targetIds)
     ),
+    fetchIdentityLinksMap(source, targetIds),
   ]);
 
   const recordMap = new Map();
@@ -281,6 +285,7 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
       approval,
       record,
       person,
+      linkedIdentity: linksMap.get(pid) || null,
       snapshot,
       screenDate,
       hosxpPpCodes: hosxpCodes,
@@ -486,6 +491,7 @@ async function runImport(config, args = process.argv, deps = {}) {
             hosxpPpCodes: c.hosxpPpCodes,
             outlierIssues: c.outlierIssues,
             snapshot: c.snapshot,
+            linkedIdentity: c.linkedIdentity || null,
             today,
             cfg,
           });
@@ -550,6 +556,7 @@ async function runImport(config, args = process.argv, deps = {}) {
           formData: c.record?.form_data || {},
           outlierIssues: c.outlierIssues,
           snapshot: c.snapshot,
+          linkedIdentity: c.linkedIdentity || null,
           revalidate,
           cfg,
         });

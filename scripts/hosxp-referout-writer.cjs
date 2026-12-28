@@ -1,6 +1,7 @@
 const { randomUUID, createHash } = require('node:crypto');
 const { retryDeadlock } = require('./hosxp-deadlock-retry.cjs');
 const { resolveConfig } = require('./hosxp-referout-config.cjs');
+const { checkTempPersonLink, verifyLinkedIdentityMatch } = require('./hosxp-identity-link-helper.cjs');
 
 const guid = () => randomUUID().toLowerCase();
 
@@ -155,12 +156,13 @@ async function serial(db, name) {
   return n;
 }
 
-async function targetCheck(db, { type, person, vn = '', screenDate = '', cfg = resolveConfig() }) {
+async function targetCheck(db, { type, person, vn = '', screenDate = '', linkedIdentity = null, cfg = resolveConfig() }) {
   const safeType = String(type || '').toUpperCase();
   if (!['FIT', 'HEP'].includes(safeType)) return { status: 'INVALID_REFERRAL_TYPE' };
 
   const pid = String(person?.person_id || person?.personId || '').trim();
-  if (!pid || pid.startsWith('P-')) return { status: 'TEMP_PERSON_NOT_ALLOWED' };
+  const tempCheck = checkTempPersonLink(pid, linkedIdentity);
+  if (!tempCheck.ok) return { status: tempCheck.status };
 
   const cid = String(person?.cid || '').trim();
   if (!validCid(cid)) return { status: 'INVALID_CID' };
@@ -173,6 +175,13 @@ async function targetCheck(db, { type, person, vn = '', screenDate = '', cfg = r
     return { status: patients.length ? 'DUPLICATE_PATIENT_CID' : 'PATIENT_NOT_FOUND' };
   }
   const patient = patients[0];
+  const linkCheck = verifyLinkedIdentityMatch({
+    linkedIdentity,
+    cid,
+    hosxpPersonId: null,
+    hn: patient.hn,
+  });
+  if (!linkCheck.ok) return { status: linkCheck.status };
 
   const reqVn = String(vn || '').trim();
   let ovstRows = [];
@@ -226,7 +235,7 @@ async function targetCheck(db, { type, person, vn = '', screenDate = '', cfg = r
 
 async function writeReferoutAttempt(
   db,
-  { type, person, referral = {}, vn = '', revalidate = async () => {}, now = () => new Date(), cfg = resolveConfig() }
+  { type, person, referral = {}, vn = '', linkedIdentity = null, revalidate = async () => {}, now = () => new Date(), cfg = resolveConfig() }
 ) {
   const safeType = String(type || '').toUpperCase();
   const pid = String(person?.person_id || person?.personId || '').trim();
@@ -305,6 +314,7 @@ async function writeReferoutAttempt(
       person,
       vn,
       screenDate: referral.screenDate || '',
+      linkedIdentity,
       cfg,
     });
     if (check.status !== 'READY_TO_IMPORT') {

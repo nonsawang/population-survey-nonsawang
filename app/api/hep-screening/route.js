@@ -16,6 +16,7 @@ import {
   normalizeVirusResult,
   parseHepCloseIntentRow,
 } from '@/lib/hep-screening-hosxp.mjs';
+import { isUnlinkedTempPerson, loadIdentityLinksMap } from '@/lib/identity-links-server.mjs';
 
 export const dynamic = 'force-dynamic';
 
@@ -433,6 +434,7 @@ export async function GET(request) {
       }
     }
 
+    const linksMap = await loadIdentityLinksMap(url, key, unionIds);
     const villagesSet = new Set();
     const assessedAll = [];
     for (const pid of unionIds) {
@@ -451,6 +453,7 @@ export async function GET(request) {
         annualS4Record: s4Map.get(pid) || null,
         syncState,
         closeState,
+        linkedHn: linksMap.get(pid)?.hn || '',
       });
       const isVhvPerson = isNameInVhvSet(person, vhvNameSet);
       const allowAnnualRepeat =
@@ -724,18 +727,19 @@ export async function POST(request) {
     );
   }
 
-  if (
-    ['mark_synced', 'approve_for_lan'].includes(action) &&
-    personIds.some((id) => id.startsWith('P-'))
-  ) {
-    return authResponse(
-      {
-        ok: false,
-        error:
-          'ไม่สามารถยืนยันส่ง HOSxP ให้รหัสชั่วคราว P-... ได้ กรุณาขึ้นทะเบียนและรวมรหัสก่อน',
-      },
-      400
-    );
+  if (['mark_synced', 'approve_for_lan'].includes(action) && personIds.some((id) => id.startsWith('P-'))) {
+    const { url: lUrl, key: lKey } = databaseConfig(true);
+    const postLinksMap = await loadIdentityLinksMap(lUrl, lKey, personIds);
+    if (personIds.some((id) => isUnlinkedTempPerson(id, postLinksMap))) {
+      return authResponse(
+        {
+          ok: false,
+          error:
+            'ไม่สามารถยืนยันส่ง HOSxP ให้รหัสชั่วคราว P-... ได้ กรุณาขึ้นทะเบียนและรวมรหัสก่อน',
+        },
+        400
+      );
+    }
   }
 
   const hosxpVn = String(body?.hosxpVn || '').trim().slice(0, 40);
