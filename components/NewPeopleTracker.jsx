@@ -78,6 +78,7 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
   const [moo, setMoo] = useState('');
   const [vhv, setVhv] = useState('');
   const [search, setSearch] = useState('');
+  const [hideLinked, setHideLinked] = useState(true);
   const [page, setPage] = useState(1);
   const [copiedId, setCopiedId] = useState('');
 
@@ -134,19 +135,68 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
     load();
   }, [load, refreshKey]);
 
-  const counts = data?.counts || {
-    total: 0,
-    new_houses: 0,
-    ready_for_hosxp: 0,
-    missing_cid: 0,
-    duplicate: 0,
-    matched_in_hosxp: 0,
-  };
+  const linkedHnCount = Number(data?.counts?.linked_hn || 0);
+
+  const visibleBaseRows = useMemo(
+    () => (data?.rows || []).filter((r) => !(hideLinked && r.is_hn_issued)),
+    [data, hideLinked]
+  );
+
+  const visibleBaseHouses = useMemo(() => {
+    const list = data?.newHouses || [];
+    if (!hideLinked) return list;
+    const out = [];
+    for (const h of list) {
+      const remaining = (h.members || []).filter((m) => !m.is_hn_issued);
+      if (remaining.length === 0) continue;
+      out.push({
+        ...h,
+        members: remaining,
+        ready_members: remaining.filter((m) => m.valid_cid).length,
+        missing_cid_members: remaining.filter((m) => !m.valid_cid).length,
+      });
+    }
+    return out;
+  }, [data, hideLinked]);
+
+  const counts = useMemo(() => {
+    if (!data) {
+      return {
+        total: 0,
+        new_houses: 0,
+        ready_for_hosxp: 0,
+        missing_cid: 0,
+        duplicate: 0,
+        matched_in_hosxp: 0,
+      };
+    }
+    if (!hideLinked) {
+      return data.counts || {
+        total: 0,
+        new_houses: 0,
+        ready_for_hosxp: 0,
+        missing_cid: 0,
+        duplicate: 0,
+        matched_in_hosxp: 0,
+      };
+    }
+    const next = {
+      total: visibleBaseRows.length,
+      new_houses: visibleBaseHouses.length,
+      ready_for_hosxp: 0,
+      missing_cid: 0,
+      duplicate: 0,
+      matched_in_hosxp: 0,
+    };
+    for (const r of visibleBaseRows) {
+      if (next[r.category] !== undefined) next[r.category] += 1;
+    }
+    return next;
+  }, [data, hideLinked, visibleBaseRows, visibleBaseHouses]);
 
   const filteredHouses = useMemo(() => {
-    const list = data?.newHouses || [];
     const q = search.trim().toLowerCase();
-    return list.filter((h) => {
+    return visibleBaseHouses.filter((h) => {
       if (moo && h.moo !== moo) return false;
       if (vhv && h.vhv !== vhv) return false;
       if (!q) return true;
@@ -158,12 +208,11 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
         )
       );
     });
-  }, [data, moo, vhv, search]);
+  }, [visibleBaseHouses, moo, vhv, search]);
 
   const filteredRows = useMemo(() => {
-    const list = data?.rows || [];
     const q = search.trim().toLowerCase();
-    return list.filter((r) => {
+    return visibleBaseRows.filter((r) => {
       if (category !== 'all' && category !== 'new_houses' && r.category !== category) return false;
       if (moo && r.moo !== moo) return false;
       if (vhv && r.vhv !== vhv) return false;
@@ -175,12 +224,11 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
         String(r.person_id || '').toLowerCase().includes(q)
       );
     });
-  }, [data, category, moo, vhv, search]);
+  }, [visibleBaseRows, category, moo, vhv, search]);
 
   const filteredReadyPeople = useMemo(() => {
-    const list = data?.rows || [];
     const q = search.trim().toLowerCase();
-    return list.filter((r) => {
+    return visibleBaseRows.filter((r) => {
       if (r.category !== 'ready_for_hosxp') return false;
       if (moo && r.moo !== moo) return false;
       if (vhv && r.vhv !== vhv) return false;
@@ -192,7 +240,7 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
         String(r.person_id || '').toLowerCase().includes(q)
       );
     });
-  }, [data, moo, vhv, search]);
+  }, [visibleBaseRows, moo, vhv, search]);
 
   const worksheetTotalCount = filteredHouses.length + filteredReadyPeople.length;
 
@@ -911,6 +959,24 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
               ดูคนทั้งหมด ({counts.total})
             </button>
           </div>
+          {linkedHnCount > 0 && (
+            <div className="col-12 pt-1">
+              <button
+                type="button"
+                className={`btn btn-sm rounded-pill px-3 ${
+                  hideLinked ? 'btn-outline-success bg-white' : 'btn-success text-white'
+                }`}
+                onClick={() => {
+                  setHideLinked((prev) => !prev);
+                  setPage(1);
+                }}
+              >
+                {hideLinked
+                  ? `🙈 ซ่อนคนที่ออก HN แล้ว (${linkedHnCount}) — คลิกเพื่อแสดง`
+                  : `👁️ แสดงรวมคนที่ออก HN แล้ว (${linkedHnCount})`}
+              </button>
+            </div>
+          )}
         </div>
 
         {busy ? (
@@ -977,6 +1043,11 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
                                     <code className="text-success fw-bold">{m.cid}</code>
                                   ) : (
                                     <span className="text-danger">ยังไม่ระบุเลขบัตร 13 หลัก</span>
+                                  )}
+                                  {m.is_hn_issued && (
+                                    <span className="badge bg-success-subtle text-success border border-success-subtle ms-1" style={{ fontSize: '.7rem' }}>
+                                      🔗 ออก HN แล้ว{m.linked_hn ? `: ${m.linked_hn}` : ''}
+                                    </span>
                                   )}
                                 </li>
                               ))}
@@ -1209,6 +1280,13 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
                           <span className={`badge border ${catInfo?.badgeClass || 'bg-light text-dark'}`}>
                             {catInfo?.label || row.category}
                           </span>
+                          {row.is_hn_issued && (
+                            <div className="mt-1">
+                              <span className="badge bg-success-subtle text-success border border-success-subtle">
+                                🔗 ออก HN แล้ว{row.linked_hn ? `: ${row.linked_hn}` : ''}
+                              </span>
+                            </div>
+                          )}
                           {row.hosxp_person_id && (
                             <div className="small text-success fw-semibold mt-1">
                               HOSxP person_id: #{row.hosxp_person_id}

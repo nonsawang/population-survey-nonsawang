@@ -278,6 +278,36 @@ function isActiveRecord(row) {
   return true;
 }
 
+async function loadIdentityLinksForNewPeople(url, headers, personIds) {
+  const map = new Map();
+  const ids = [...new Set((Array.isArray(personIds) ? personIds : []).filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 200) {
+    const chunk = ids.slice(i, i + 200);
+    const inList = chunk.map((id) => `"${String(id).replace(/"/g, '')}"`).join(',');
+    try {
+      const res = await fetch(
+        `${url}/rest/v1/person_identity_links?person_id=in.(${encodeURIComponent(inList)})&select=person_id,hn,hosxp_person_id,verified_at`,
+        {
+          headers,
+          cache: 'no-store',
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      if (res.ok) {
+        const rows = await res.json().catch(() => []);
+        if (Array.isArray(rows)) {
+          for (const row of rows) {
+            if (row?.person_id) map.set(row.person_id, row);
+          }
+        }
+      }
+    } catch {
+      // Fail-safe: leave unlinked if person_identity_links is unavailable.
+    }
+  }
+  return map;
+}
+
 async function fetchAllPages(url, basePath, keyCol, headers, pageSize = 1000) {
   const all = [];
   let offset = 0;
@@ -368,21 +398,25 @@ export async function GET() {
     const snapshot = rawBatches?.[0] || null;
     const houseBatch = rawHouseBatches?.[0] || null;
 
-    // Load HOSxP house snapshot addresses to detect newly added houses on web that don't exist in HOSxP house table
+    // Load HOSxP house snapshot addresses & identity links (HN issued) in parallel
     const hosxpHouseSet = new Set();
-    if (houseBatch?.id) {
-      const snapHouses = await fetchAllPages(
-        url,
-        `/rest/v1/house_gps_snapshot?batch_id=eq.${encodeURIComponent(
-          houseBatch.id
-        )}&select=moo,address,house_id&order=house_id.asc`,
-        'house_id',
-        headers,
-        1000
-      );
-      for (const sh of snapHouses) {
-        hosxpHouseSet.add(`${String(sh.moo || '').trim()}|${String(sh.address || '').trim()}`);
-      }
+    const activePersonIds = (rawPop || []).filter(isActiveRecord).map((r) => r.person_id);
+    const [snapHouses, linksMap] = await Promise.all([
+      houseBatch?.id
+        ? fetchAllPages(
+            url,
+            `/rest/v1/house_gps_snapshot?batch_id=eq.${encodeURIComponent(
+              houseBatch.id
+            )}&select=moo,address,house_id&order=house_id.asc`,
+            'house_id',
+            headers,
+            1000
+          )
+        : Promise.resolve([]),
+      loadIdentityLinksForNewPeople(url, headers, activePersonIds),
+    ]);
+    for (const sh of snapHouses) {
+      hosxpHouseSet.add(`${String(sh.moo || '').trim()}|${String(sh.address || '').trim()}`);
     }
 
     const candMap = new Map();
@@ -411,6 +445,8 @@ export async function GET() {
 
     const counts = {
       total: 0,
+      linked_hn: 0,
+      unlinked_total: 0,
       ready_for_hosxp: 0,
       missing_cid: 0,
       duplicate: 0,
@@ -456,8 +492,13 @@ export async function GET() {
       const houseKey = `${rowMoo}|${rowHouse}`;
       const houseInHosxp = hosxpHouseSet.size > 0 ? hosxpHouseSet.has(houseKey) : true;
 
+      const linkRow = linksMap.get(r.person_id) || null;
+      const isHnIssued = Boolean(linkRow);
+
       counts.total += 1;
       counts[category] += 1;
+      if (isHnIssued) counts.linked_hn += 1;
+      else counts.unlinked_total += 1;
       if (rowMoo) villagesSet.add(rowMoo);
       if (rowVhv) ownersSet.add(rowVhv);
 
@@ -482,6 +523,11 @@ export async function GET() {
         house_in_hosxp: houseInHosxp,
         hosxp_person_id: cand?.target_id || null,
         hosxp_status: cand?.display_status || cand?.base_status || null,
+        linked_hn: linkRow?.hn ? String(linkRow.hn).trim() : '',
+        linked_hosxp_person_id: linkRow?.hosxp_person_id
+          ? String(linkRow.hosxp_person_id).trim()
+          : '',
+        is_hn_issued: isHnIssued,
       };
       rows.push(personObj);
 

@@ -171,11 +171,25 @@ const INVALID_CID = VALID_CID.slice(0, 12) + String((Number(VALID_CID[12]) + 1) 
   assert.ok(npRoute.includes('house_gps_batches'), 'route must read house_gps_batches');
   assert.ok(npRoute.includes('house_gps_snapshot'), 'route must merge house_gps_snapshot');
   assert.ok(npRoute.includes("queueStatus === 'synced' || Boolean(qState.houseId)"), 'synced/houseId rows must resolve houseExistsInHosxp=true');
+  assert.ok(npRoute.includes('person_discharge_id'), 'hosxp-new-person must select person_discharge_id');
+  assert.ok(npRoute.includes('[1, 2, 3].includes(discharge)'), 'hosxp-new-person must skip deceased/discharged rows');
+
+  const newPeopleRoute = read('app/api/new-people/route.js');
+  assert.ok(newPeopleRoute.includes('person_identity_links'), 'new-people must check person_identity_links');
+  assert.ok(newPeopleRoute.includes('is_hn_issued'), 'new-people must expose is_hn_issued');
+  assert.ok(newPeopleRoute.includes('linked_hn'), 'new-people must expose linked_hn and counts.linked_hn');
+  assert.ok(newPeopleRoute.includes('unlinked_total'), 'new-people must expose counts.unlinked_total');
+
+  const trackerSrc = read('components/NewPeopleTracker.jsx');
+  assert.ok(trackerSrc.includes('hideLinked'), 'NewPeopleTracker must support hideLinked filter');
+  assert.ok(trackerSrc.includes('is_hn_issued'), 'NewPeopleTracker must render is_hn_issued badge');
 
   // 6. Babel JSX/JS parse checks
   for (const rel of [
     'lib/hosxp-new-person.mjs',
     'app/api/hosxp-new-person/route.js',
+    'app/api/new-people/route.js',
+    'components/NewPeopleTracker.jsx',
     'components/RegisterScreeningPerson.jsx',
     'components/NewPersonHosxpQueue.jsx',
     'app/hosxp-review/page.js',

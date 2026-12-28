@@ -243,7 +243,7 @@ export async function GET(request) {
     const { url, key } = databaseConfig(true);
     const [popRes, profileMap, queueMap, houseCache] = await Promise.all([
       fetchJson(
-        `${url}/rest/v1/population?person_id=like.P-*&select=person_id,cid,title,fname,lname,birth_date,house,moo,vhv,residency_type,status,updated_at&order=updated_at.desc&limit=1000`,
+        `${url}/rest/v1/population?person_id=like.P-*&select=person_id,cid,title,fname,lname,birth_date,house,moo,vhv,residency_type,person_discharge_id,status_model_version,status,updated_at&order=updated_at.desc&limit=1000`,
         { headers: headersFor(key) }
       ),
       loadLatestActionMap(url, key, 'HOSXP_NEW_PERSON_PROFILE'),
@@ -271,6 +271,9 @@ export async function GET(request) {
 
     const items = [];
     for (const p of rawRows) {
+      const discharge = Number(p.person_discharge_id);
+      if ([1, 2, 3].includes(discharge)) continue;
+      if (Number(p.status_model_version) !== 1 && String(p.residency_type) === '4') continue;
       const linkRow = linksMap.get(p.person_id) || null;
       const savedProfile = profileMap.get(p.person_id) || {};
       const qState = queueMap.get(p.person_id) || {};
