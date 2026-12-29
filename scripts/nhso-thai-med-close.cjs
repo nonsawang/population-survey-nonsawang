@@ -372,17 +372,19 @@ async function reconcile({
     if (!pid || !parsed) continue;
     const rowState = String(parsed.state || '').trim();
     const rowDate = String(parsed.screenDate || '').trim().slice(0, 10);
+    const rowKind = String(parsed.serviceKind || '').trim().toLowerCase() === 'herbal' ? 'herbal' : 'massage';
     if (['confirmed', 'written', 'reconcile', 'manual_hosxp'].includes(rowState)) {
       if (parsed.intentId) terminalIntentIds.add(String(parsed.intentId));
-      if (rowDate) terminalPersonDates.add(`${pid}::${rowDate}`);
+      if (rowDate) terminalPersonDates.add(`${pid}::${rowDate}::${rowKind}`);
     }
     const isAwaiting = Boolean(!parsed.vn && parsed.awaitingVn === true && rowDate === today);
     if (!parsed.vn && !isAwaiting) continue;
-    const key = isAwaiting ? `${pid}::AWAITING_VN::${rowDate}` : `${pid}::${parsed.vn}`;
+    const key = isAwaiting ? `${pid}::AWAITING_VN::${rowDate}::${rowKind}` : `${pid}::${parsed.vn}`;
     if (!latestByKey.has(key)) {
       latestByKey.set(key, {
         ...parsed,
         personId: pid,
+        serviceKind: rowKind,
         screenDate: rowDate || parsed.screenDate,
         awaitingVn: isAwaiting,
         updatedAt: parsed.updatedAt || row.created_at || null,
@@ -400,7 +402,7 @@ async function reconcile({
     .filter((i) => {
       if (i.state !== 'pending' || i.screenDate !== today) return false;
       if (i.intentId && terminalIntentIds.has(String(i.intentId))) return false;
-      if (i.awaitingVn && terminalPersonDates.has(`${i.personId}::${i.screenDate}`)) return false;
+      if (i.awaitingVn && terminalPersonDates.has(`${i.personId}::${i.screenDate}::${i.serviceKind || 'massage'}`)) return false;
       return true;
     })
     .slice(0, maxClose);
@@ -423,10 +425,11 @@ async function reconcile({
       try {
         let resolvedIntent = intent;
         if (!intent.vn && intent.awaitingVn) {
-          const [ldg] = await db.execute(
-            'SELECT vn, total_price FROM survey_thai_med_import_ledger WHERE person_id=? AND screen_date=? ORDER BY imported_at DESC LIMIT 1',
-            [String(intent.personId).trim(), intent.screenDate]
-          );
+          const isHerbal = intent.serviceKind === 'herbal';
+          const sql = isHerbal
+            ? 'SELECT vn, total_price FROM survey_thai_med_import_ledger WHERE person_id=? AND screen_date=? AND operation_count=0 AND drug_count>0 ORDER BY imported_at DESC LIMIT 1'
+            : 'SELECT vn, total_price FROM survey_thai_med_import_ledger WHERE person_id=? AND screen_date=? AND operation_count>0 ORDER BY imported_at DESC LIMIT 1';
+          const [ldg] = await db.execute(sql, [String(intent.personId).trim(), intent.screenDate]);
           if (!Array.isArray(ldg) || !ldg[0]?.vn) {
             continue;
           }

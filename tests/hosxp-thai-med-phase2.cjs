@@ -112,6 +112,9 @@ function makeMockDb(initial = {}) {
         state.queues = state.queues.filter((r) => r.health_med_queue_id !== params[0]);
         return [{ affectedRows: 1 }];
       }
+      if (/^SELECT COUNT\(\*\) AS n FROM information_schema\.COLUMNS/i.test(s)) {
+        return [[{ n: 1 }]];
+      }
       if (/^DELETE FROM ovst_presc_ned WHERE/i.test(s)) {
         state.prescNeds = state.prescNeds.filter((r) => r.vn !== params[0]);
         return [{ affectedRows: 1 }];
@@ -191,7 +194,7 @@ async function runTests() {
   assert.ok(!ddl.includes('--'));
   assert.ok(!ddl.includes(';'));
   assert.ok(ddl.includes('CREATE TABLE IF NOT EXISTS survey_thai_med_import_ledger'));
-  assert.ok(ddl.includes('UNIQUE KEY survey_thai_med_hn_date (hn, screen_date)'));
+  assert.ok(ddl.includes('UNIQUE KEY survey_thai_med_hn_date_kind (hn, screen_date, service_kind)'));
   assert.ok(ddl.includes('ENGINE=InnoDB'));
 
   // 2. Preflight verify()
@@ -245,6 +248,7 @@ async function runTests() {
   });
   const record = {
     screenDate: '2026-12-25',
+    serviceKind: 'massage',
     inHospcodeService: 'N',
     cc: 'ปวดแขน',
     icd10Primary: 'M6263',
@@ -252,7 +256,7 @@ async function runTests() {
     organId: 33,
     providerId: 9,
     resultId: 3,
-    includeOpdFee: true,
+    includeOpdFee: false,
     serviceText: 'นวด+ประคบ',
     vitals: { bps: '117', bpd: '72', pulse: '80', temperature: '37', rr: '20', bw: '51', height: '155', waist: '71' },
     operations: [{ itemId: 63, typeId: 2, icode: '3903052', price: 250, minutes: 60 }],
@@ -265,6 +269,7 @@ async function runTests() {
   assert.equal(computeServiceStartTime('13:00:00', 60), '12:00:00');
   assert.equal(computeServiceStartTime('00:30:00', 60), '00:00:00');
 
+  // 4A. Massage mode writes ONLY operations (subtype 2, strips herbalDrugs, total = 250)
   const res = await writeThaiMedVisit(db, {
     person,
     record,
@@ -272,9 +277,10 @@ async function runTests() {
     cfg,
   });
   assert.equal(res.status, 'synced');
+  assert.equal(res.serviceKind, 'massage');
   assert.equal(res.operationCount, 1);
-  assert.equal(res.drugCount, 2);
-  assert.equal(res.totalPrice, 365); // 250 + 40 + 75 (no 100 THB OPD fee)
+  assert.equal(res.drugCount, 0);
+  assert.equal(res.totalPrice, 250);
   assert.equal(db.state.ovsts.length, 1);
   assert.equal(db.state.ovsts[0].vsttime, '12:00:00');
   assert.equal(db.state.services[0].service_time, '12:00:00');
@@ -291,27 +297,50 @@ async function runTests() {
   assert.equal(db.state.services[0].in_hospcode_service, 'N');
   assert.equal(db.state.queues.length, 1);
   assert.equal(db.state.treatments.length, 1);
+  assert.equal(db.state.treatments[0].health_med_treatment_subtype_id, 2);
   assert.equal(db.state.operations.length, 1);
-  assert.equal(db.state.opitemreces.length, 3); // op + 2 herbal drugs (no 3000909 OPD fee)
+  assert.equal(db.state.opitemreces.length, 1); // ONLY 3903052
   assert.equal(db.state.opitemreces.some((o) => o.icode === '3000909'), false);
-  const opiHerbNed = db.state.opitemreces.find((o) => o.icode === '1800515');
+  assert.equal(db.state.prescNeds.length, 0);
+  const opiLinked = db.state.opitemreces.find((o) => o.icode === '3903052');
+  assert.equal(opiLinked.hos_guid, db.state.operations[0].opi_guid);
+  assert.equal(db.state.vnStats[0].income, 250);
+  assert.equal(db.state.vnStats[0].paid_money, 0);
+  assert.equal(db.state.vnStats[0].inc11, 250);
+  assert.equal(db.state.vnStats[0].inc12, 0);
+  assert.equal(db.state.vnStats[0].inc14, 0);
+  assert.equal(db.state.ledger.length, 1);
+
+  // 4A-2. Herbal mode on SAME person + SAME day writes a SEPARATE VN (subtype 1, ONLY drugs + ovst_presc_ned)
+  const herbalRecord = {
+    ...record,
+    serviceKind: 'herbal',
+    serviceText: 'จ่ายยาสมุนไพร',
+  };
+  const resHerb = await writeThaiMedVisit(db, {
+    person,
+    record: herbalRecord,
+    now: () => new Date('2026-12-25T06:02:00Z'),
+    cfg,
+  });
+  assert.equal(resHerb.status, 'synced');
+  assert.equal(resHerb.serviceKind, 'herbal');
+  assert.notEqual(resHerb.hosxpVn, res.hosxpVn);
+  assert.equal(resHerb.operationCount, 0);
+  assert.equal(resHerb.drugCount, 2);
+  assert.equal(resHerb.totalPrice, 115);
+  assert.equal(db.state.ledger.length, 2);
+  assert.equal(db.state.treatments[1].health_med_treatment_subtype_id, 1);
+  const herbRow = db.state.opitemreces.find((o) => o.vn === resHerb.hosxpVn && o.icode === '1660112');
+  assert.equal(herbRow.income, '03');
+  assert.equal(herbRow.sub_type, '1');
+  const opiHerbNed = db.state.opitemreces.find((o) => o.vn === resHerb.hosxpVn && o.icode === '1800515');
   assert.equal(db.state.prescNeds.length, 1);
   assert.equal(db.state.prescNeds[0].icode, '1800515');
   assert.equal(db.state.prescNeds[0].reason_ec, 'Y');
   assert.equal(db.state.prescNeds[0].reason_ea, 'N');
   assert.equal(db.state.prescNeds[0].reason_all, 'EC');
   assert.equal(db.state.prescNeds[0].opi_guid, opiHerbNed.hos_guid);
-  const opiLinked = db.state.opitemreces.find((o) => o.icode === '3903052');
-  assert.equal(opiLinked.hos_guid, db.state.operations[0].opi_guid);
-  const herbRow = db.state.opitemreces.find((o) => o.icode === '1660112');
-  assert.equal(herbRow.income, '03');
-  assert.equal(herbRow.sub_type, '1');
-  assert.equal(db.state.vnStats[0].income, 365);
-  assert.equal(db.state.vnStats[0].paid_money, 0);
-  assert.equal(db.state.vnStats[0].inc11, 250);
-  assert.equal(db.state.vnStats[0].inc12, 115);
-  assert.equal(db.state.vnStats[0].inc14, 0);
-  assert.equal(db.state.ledger.length, 1);
 
   // 4B. Temp P-... blocked
   await assert.rejects(
@@ -329,7 +358,7 @@ async function runTests() {
     (err) => err.message === 'REPLAY_PAYLOAD_CHANGED'
   );
 
-  db.state.ovsts = [];
+  db.state.ovsts = db.state.ovsts.filter((o) => o.vn !== res.hosxpVn);
   const recovered = await writeThaiMedVisit(db, { person, record, now: () => new Date('2026-12-25T06:05:00Z'), cfg });
   assert.equal(recovered.replayed, false);
   assert.notEqual(recovered.hosxpVn, res.hosxpVn);

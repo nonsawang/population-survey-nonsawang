@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS survey_thai_med_import_ledger (
   hn VARCHAR(9) NOT NULL,
   vn VARCHAR(13) NOT NULL,
   screen_date DATE NOT NULL,
+  service_kind VARCHAR(16) NOT NULL DEFAULT 'massage',
   health_med_service_id INT NOT NULL,
   health_med_queue_id INT NOT NULL,
   operation_count INT NOT NULL DEFAULT 0,
@@ -13,7 +14,7 @@ CREATE TABLE IF NOT EXISTS survey_thai_med_import_ledger (
   payload_hash CHAR(64) NOT NULL,
   imported_at DATETIME NOT NULL,
   policy_version VARCHAR(40) NOT NULL,
-  UNIQUE KEY survey_thai_med_hn_date (hn, screen_date),
+  UNIQUE KEY survey_thai_med_hn_date_kind (hn, screen_date, service_kind),
   KEY survey_thai_med_person (person_id),
   KEY survey_thai_med_vn (vn)
 ) ENGINE=InnoDB

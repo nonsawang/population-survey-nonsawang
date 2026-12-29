@@ -41,16 +41,35 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   assert.equal(sLegacyOpd.opdFee, 0);
   assert.equal(sLegacyOpd.grandTotal, 250);
 
-  // 3. Herbal medicines calculation (ครีมไพล 40 + เถาวัลย์เปรียง x20 = 75 -> + 250 = 365)
-  const sWithHerbs = tm.computeThaiMedSummary({
+  // 3. Strict mode separation: massage strips herbalDrugs; herbal strips operations
+  const sMassageStripsHerbs = tm.computeThaiMedSummary({
     ...dflt,
+    serviceKind: 'massage',
+    herbalDrugs: [{ icode: '1660112', qty: 1 }],
+  });
+  assert.equal(sMassageStripsHerbs.serviceKind, 'massage');
+  assert.equal(sMassageStripsHerbs.operations.length, 1);
+  assert.equal(sMassageStripsHerbs.herbalDrugs.length, 0);
+  assert.equal(sMassageStripsHerbs.drugTotal, 0);
+  assert.equal(sMassageStripsHerbs.grandTotal, 250);
+
+  const herbalDraft = tm.createDefaultThaiMedDraft({ serviceKind: 'herbal' });
+  assert.equal(herbalDraft.serviceKind, 'herbal');
+  assert.equal(herbalDraft.operations.length, 0);
+  assert.ok(tm.THAI_MED_HERBAL_PRESETS.length >= 6);
+  const sWithHerbs = tm.computeThaiMedSummary({
+    ...herbalDraft,
+    operations: [{ key: '63:3903052', itemId: 63, icode: '3903052', minutes: 60 }], // must be stripped!
     herbalDrugs: [
       { icode: '1660112', qty: 1 },
       { icode: '1800515', qty: 20, nedReason: 'ec' },
     ],
   });
+  assert.equal(sWithHerbs.serviceKind, 'herbal');
+  assert.equal(sWithHerbs.operations.length, 0);
+  assert.equal(sWithHerbs.operationTotal, 0);
   assert.equal(sWithHerbs.drugTotal, 115);
-  assert.equal(sWithHerbs.grandTotal, 365);
+  assert.equal(sWithHerbs.grandTotal, 115);
   assert.equal(tm.THAI_MED_NED_REASONS.length, 6);
   assert.equal(tm.normalizeNedReason('ed'), 'ED');
   assert.equal(tm.normalizeNedReason('ZZ'), '');
@@ -60,10 +79,11 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
     personId: '0020117',
     cid: '1459900344108',
     screenDate: '2026-12-29',
-    draft: dflt,
+    draft: herbalDraft,
     summary: sWithHerbs,
     recordedBy: 'staff',
   });
+  assert.equal(auditHerb.serviceKind, 'herbal');
   assert.equal(auditHerb.herbalDrugs[1].nedReason, 'EC');
 
   // 4. Promotion operation auto-adds U778 when thaiMed empty

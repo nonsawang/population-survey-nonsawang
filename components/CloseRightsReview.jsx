@@ -38,6 +38,7 @@ function virusLabel(hbv, hcv) {
 export default function CloseRightsReview({
   person,
   kpi,
+  serviceKind = '',
   serviceName,
   date,
   result,
@@ -146,7 +147,11 @@ export default function CloseRightsReview({
         credentials: 'same-origin',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ personId: person.personId, kpi }),
+        body: JSON.stringify({
+          personId: person.personId,
+          kpi,
+          ...(kpi === 'THAI_MED' && serviceKind ? { serviceKind } : {}),
+        }),
         signal: AbortSignal.timeout(15000),
       });
       const data = await response.json();
@@ -167,7 +172,7 @@ export default function CloseRightsReview({
       readinessLock.current = false;
       if (version === generation.current) setChecking(false);
     }
-  }, [person?.personId, kpi]);
+  }, [person?.personId, kpi, serviceKind]);
 
   useEffect(() => {
     if (person?.personId && (kpi === 'FOBT' || kpi === 'HEP' || kpi === 'THAI_MED')) {
@@ -290,6 +295,7 @@ export default function CloseRightsReview({
             action: 'approve',
             personId: person.personId,
             screenDate: detail.screenDate || detail.today,
+            ...(serviceKind ? { serviceKind } : {}),
           }),
           signal: AbortSignal.timeout(15000),
         });
@@ -366,6 +372,7 @@ export default function CloseRightsReview({
           cardCid: cleanCidDigits(person.cid),
           result,
           kpi,
+          ...(kpi === 'THAI_MED' && serviceKind ? { serviceKind } : {}),
           confirm: true,
           ...(sendAllowPending ? { allowPendingVisit: true } : {}),
           verification: verificationProof || {
@@ -708,7 +715,7 @@ export default function CloseRightsReview({
                         detail.hasTodayService ? 'fa-circle-check text-success' : 'fa-circle-xmark text-danger'
                       } me-2`}
                     />
-                    1. บันทึกบริการแพทย์แผนไทยวันนี้ ({detail.today}):{' '}
+                    1. บันทึก{serviceKind === 'herbal' ? 'จ่ายยาสมุนไพร' : serviceKind === 'massage' ? 'หัตถการนวด' : 'บริการแพทย์แผนไทย'}วันนี้ ({detail.today}):{' '}
                     <strong>
                       {detail.hasTodayService
                         ? `บันทึกแล้ว (${detail.serviceText || detail.cc || 'พร้อม'})`

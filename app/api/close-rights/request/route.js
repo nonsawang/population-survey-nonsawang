@@ -370,7 +370,8 @@ export async function POST(request) {
         );
       }
 
-      const snap = await loadSinglePersonThaiMedSnapshot(url, key, personId);
+      const serviceKind = body?.serviceKind === 'herbal' ? 'herbal' : 'massage';
+      const snap = await loadSinglePersonThaiMedSnapshot(url, key, personId, serviceKind);
       if (!snap || cleanCidDigits(snap.person.cid) !== cardCid) {
         return authResponse(
           { error: ERROR_MESSAGES.CARD_IDENTITY_MISMATCH, code: 'CARD_IDENTITY_MISMATCH' },
@@ -422,6 +423,7 @@ export async function POST(request) {
       const details = {
         intentId,
         personId,
+        serviceKind,
         vn,
         awaitingVn,
         screenDate: snap.record.screenDate,

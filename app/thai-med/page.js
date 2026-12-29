@@ -14,13 +14,16 @@ import {
   buildThaiMedPrintHtml,
   computeThaiMedSummary,
   createDefaultThaiMedDraft,
+  normalizeThaiMedServiceKind,
   resolveThaiMedOperation,
   suggestNextThaiMedAppointmentDate,
   THAI_MED_HERBAL_DRUGS,
+  THAI_MED_HERBAL_PRESETS,
   THAI_MED_NED_REASONS,
   THAI_MED_OPERATIONS,
   THAI_MED_PLACES,
   THAI_MED_PROVIDERS,
+  THAI_MED_SERVICE_KINDS,
   THAI_MED_SERVICE_RESULTS,
 } from '@/lib/thai-med-service.mjs';
 
@@ -180,10 +183,15 @@ export default function ThaiMedPage() {
           const hist = Array.isArray(data.history) ? data.history : [];
           setHistory(hist);
           setTodayVitals(data.todayVitals || null);
-          const todayRec = hist.find((h) => h.screenDate === (data.today || bangkokToday()));
+          const today = data.today || bangkokToday();
+          const todayRec =
+            hist.find(
+              (h) => h.screenDate === today && normalizeThaiMedServiceKind(h.serviceKind, h) === 'massage'
+            ) || null;
           if (todayRec) {
             setDraft((prev) => ({
               ...prev,
+              serviceKind: 'massage',
               inHospcodeService: todayRec.inHospcodeService === 'Y' ? 'Y' : 'N',
               bodyZoneKey: todayRec.bodyZoneKey || prev.bodyZoneKey,
               cc: todayRec.cc || prev.cc,
@@ -201,13 +209,7 @@ export default function ThaiMedPage() {
                     })
                     .filter(Boolean)
                 : prev.operations,
-              herbalDrugs: Array.isArray(todayRec.herbalDrugs)
-                ? todayRec.herbalDrugs.map((d) => ({
-                    icode: d.icode,
-                    qty: d.qty,
-                    nedReason: d.nedReason || '',
-                  }))
-                : [],
+              herbalDrugs: [],
               vitals: { ...prev.vitals, ...(todayRec.vitals || {}) },
               redFlags: { ...prev.redFlags, ...(todayRec.redFlags || {}) },
               note: todayRec.note || '',
@@ -375,6 +377,66 @@ export default function ThaiMedPage() {
     }));
   };
 
+  const switchServiceKind = (nextKind) => {
+    const kind = normalizeThaiMedServiceKind(nextKind);
+    if (draft.serviceKind === kind) return;
+    setSaveMessage('');
+    setSaveError('');
+    const existing = history.find(
+      (h) => h.screenDate === screenDate && normalizeThaiMedServiceKind(h.serviceKind, h) === kind
+    );
+    if (existing) {
+      setDraft((prev) => ({
+        ...createDefaultThaiMedDraft({ providerId: prev.providerId, serviceKind: kind }),
+        inHospcodeService: existing.inHospcodeService === 'Y' ? 'Y' : 'N',
+        bodyZoneKey: existing.bodyZoneKey || prev.bodyZoneKey,
+        cc: existing.cc || prev.cc,
+        icd10Primary: existing.icd10Primary || prev.icd10Primary,
+        icd10ThaiMed: existing.icd10ThaiMed || prev.icd10ThaiMed,
+        organId: Number(existing.organId || prev.organId),
+        providerId: Number(existing.providerId || prev.providerId),
+        resultId: Number(existing.resultId || 3),
+        operations:
+          kind === 'massage' && Array.isArray(existing.operations)
+            ? existing.operations
+                .map((o) => {
+                  const m = resolveThaiMedOperation(o);
+                  return m ? { key: m.key, itemId: m.itemId, icode: m.icode, minutes: o.minutes } : null;
+                })
+                .filter(Boolean)
+            : [],
+        herbalDrugs:
+          kind === 'herbal' && Array.isArray(existing.herbalDrugs)
+            ? existing.herbalDrugs.map((d) => ({ icode: d.icode, qty: d.qty, nedReason: d.nedReason || '' }))
+            : [],
+        vitals: { ...prev.vitals, ...(existing.vitals || {}) },
+        redFlags: { ...prev.redFlags, ...(existing.redFlags || {}) },
+        note: existing.note || '',
+        nextAppointmentDate: existing.nextAppointmentDate || '',
+      }));
+      setLastSavedRecord(existing);
+    } else {
+      setDraft((prev) => ({
+        ...createDefaultThaiMedDraft({ providerId: prev.providerId, serviceKind: kind }),
+        inHospcodeService: prev.inHospcodeService,
+        vitals: { ...prev.vitals },
+        redFlags: { ...prev.redFlags },
+      }));
+      setLastSavedRecord(null);
+    }
+    setCloseRefreshKey((n) => n + 1);
+  };
+
+  const applyHerbalPreset = (preset) => {
+    setDraft((prev) => ({
+      ...prev,
+      cc: preset.cc,
+      icd10Primary: preset.icd10Primary,
+      icd10ThaiMed: preset.icd10ThaiMed,
+      organId: preset.organId,
+    }));
+  };
+
   const saveService = async (approveNow = false) => {
     if (!selected || saving) return;
     setSaving(true);
@@ -396,11 +458,17 @@ export default function ThaiMedPage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.ok) throw new Error(data?.error || 'บันทึกไม่สำเร็จ');
       setLastSavedRecord(data.record);
-      setHistory((prev) => [data.record, ...prev.filter((h) => h.screenDate !== screenDate)]);
+      const savedKind = normalizeThaiMedServiceKind(data.record?.serviceKind, data.record);
+      setHistory((prev) => [
+        data.record,
+        ...prev.filter(
+          (h) => !(h.screenDate === screenDate && normalizeThaiMedServiceKind(h.serviceKind, h) === savedKind)
+        ),
+      ]);
       setSaveMessage(
         approveNow
-          ? '✅ บันทึกและตั้งสถานะรอส่งเข้า HOSxP เรียบร้อยแล้ว (เตรียมพร้อมสำหรับระยะที่ 2 LAN Connector)'
-          : '✅ บันทึกข้อมูลบริการแพทย์แผนไทยเรียบร้อยแล้ว'
+          ? `✅ บันทึก${savedKind === 'herbal' ? 'จ่ายยาสมุนไพร' : 'หัตถการนวด'}และตั้งสถานะรอส่งเข้า HOSxP เรียบร้อยแล้ว`
+          : `✅ บันทึกข้อมูล${savedKind === 'herbal' ? 'จ่ายยาสมุนไพร' : 'หัตถการนวด'}เรียบร้อยแล้ว`
       );
       runSearch();
     } catch (err) {
@@ -431,7 +499,13 @@ export default function ThaiMedPage() {
       const saveData = await saveRes.json().catch(() => ({}));
       if (!saveRes.ok || !saveData?.ok) throw new Error(saveData?.error || 'บันทึกไม่สำเร็จ');
       setLastSavedRecord(saveData.record);
-      setHistory((prev) => [saveData.record, ...prev.filter((h) => h.screenDate !== screenDate)]);
+      const savedKind = normalizeThaiMedServiceKind(saveData.record?.serviceKind, saveData.record);
+      setHistory((prev) => [
+        saveData.record,
+        ...prev.filter(
+          (h) => !(h.screenDate === screenDate && normalizeThaiMedServiceKind(h.serviceKind, h) === savedKind)
+        ),
+      ]);
       runSearch();
 
       const targetCid = String(selected.cid || '').replace(/\D/g, '');
@@ -456,6 +530,7 @@ export default function ThaiMedPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kpi: 'THAI_MED',
+          serviceKind: savedKind,
           personId: selected.personId,
           cardCid: targetCid,
           confirm: true,
@@ -778,6 +853,59 @@ export default function ThaiMedPage() {
               </div>
             </div>
 
+            {/* Strict 2-Mode Switcher: Massage vs Herbal Dispensing (separate VNs) */}
+            <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
+              <div className="card-body p-2 p-md-3">
+                <div className="small fw-bold text-muted mb-2">
+                  เลือกประเภทบริการ (แยกคีย์คนละใบ / ออกแยกคนละ VN ในวันเดียวกันได้)
+                </div>
+                <div
+                  className="d-grid gap-2"
+                  style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}
+                >
+                  {THAI_MED_SERVICE_KINDS.map((k) => {
+                    const active = draft.serviceKind === k.key;
+                    const doneToday = history.some(
+                      (h) => h.screenDate === screenDate && normalizeThaiMedServiceKind(h.serviceKind, h) === k.key
+                    );
+                    return (
+                      <button
+                        key={k.key}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => switchServiceKind(k.key)}
+                        className={`btn fw-bold text-start p-2 px-3 ${
+                          active
+                            ? k.key === 'herbal'
+                              ? 'btn-success text-white shadow-sm'
+                              : 'btn-primary text-white shadow-sm'
+                            : 'btn-outline-secondary bg-white'
+                        }`}
+                        style={{ borderRadius: 12, minHeight: 54 }}
+                      >
+                        <div className="d-flex justify-content-between align-items-center gap-1">
+                          <span style={{ fontSize: '.9rem' }}>{k.icon} {k.short}</span>
+                          {doneToday && (
+                            <span
+                              className={`badge ${active ? 'bg-white text-dark' : 'bg-success-subtle text-success'}`}
+                              style={{ fontSize: '.68rem' }}
+                            >
+                              บันทึกแล้ว ✓
+                            </span>
+                          )}
+                        </div>
+                        <div className="small fw-normal opacity-75" style={{ fontSize: '.72rem' }}>
+                          {k.key === 'massage'
+                            ? 'นวด/ประคบ/อบสมุนไพร (ไม่รวมยา)'
+                            : 'จ่ายยาสมุนไพรอย่างเดียว (ไม่รวมนวด)'}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
             {/* Service Meta: Location Toggle (Default: นอกสถานบริการ) + Date + Provider */}
             <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
               <div className="card-body p-2 p-md-3 row g-2">
@@ -937,47 +1065,49 @@ export default function ThaiMedPage() {
               </div>
             </div>
 
-            {/* Body Map & Diagnosis */}
-            <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
-              <div className="card-body p-2 p-md-3">
-                <h2 className="h6 fw-bold mb-2">2. ตำแหน่งปวด &amp; รหัสวินิจฉัย</h2>
-                <ThaiMedBodyMap selectedKey={draft.bodyZoneKey} onSelect={handleSelectZone} />
-                <div className="row g-2 mt-2">
-                  <div className="col-12 col-md-6">
-                    <label className="form-label small fw-bold mb-1">อาการสำคัญ (CC)</label>
-                    <input
-                      className="form-control form-control-sm"
-                      style={{ fontSize: 15, minHeight: 38 }}
-                      value={draft.cc}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, cc: e.target.value }))}
-                    />
-                  </div>
-                  <div className="col-6 col-md-3">
-                    <label className="form-label small fw-bold mb-1">ICD-10 (Type 1)</label>
-                    <input
-                      className="form-control form-control-sm text-uppercase"
-                      style={{ fontSize: 15, minHeight: 38 }}
-                      value={draft.icd10Primary}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, icd10Primary: e.target.value }))}
-                    />
-                  </div>
-                  <div className="col-6 col-md-3">
-                    <label className="form-label small fw-bold mb-1">รหัสแผนไทย (Type 4)</label>
-                    <input
-                      className="form-control form-control-sm text-uppercase"
-                      style={{ fontSize: 15, minHeight: 38 }}
-                      value={draft.icd10ThaiMed}
-                      onChange={(e) => setDraft((prev) => ({ ...prev, icd10ThaiMed: e.target.value }))}
-                    />
+            {draft.serviceKind === 'massage' ? (
+              <>
+                {/* Body Map & Diagnosis (Massage mode only) */}
+                <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
+                  <div className="card-body p-2 p-md-3">
+                    <h2 className="h6 fw-bold mb-2">2. ตำแหน่งปวด &amp; รหัสวินิจฉัย</h2>
+                    <ThaiMedBodyMap selectedKey={draft.bodyZoneKey} onSelect={handleSelectZone} />
+                    <div className="row g-2 mt-2">
+                      <div className="col-12 col-md-6">
+                        <label className="form-label small fw-bold mb-1">อาการสำคัญ (CC)</label>
+                        <input
+                          className="form-control form-control-sm"
+                          style={{ fontSize: 15, minHeight: 38 }}
+                          value={draft.cc}
+                          onChange={(e) => setDraft((prev) => ({ ...prev, cc: e.target.value }))}
+                        />
+                      </div>
+                      <div className="col-6 col-md-3">
+                        <label className="form-label small fw-bold mb-1">ICD-10 (Type 1)</label>
+                        <input
+                          className="form-control form-control-sm text-uppercase"
+                          style={{ fontSize: 15, minHeight: 38 }}
+                          value={draft.icd10Primary}
+                          onChange={(e) => setDraft((prev) => ({ ...prev, icd10Primary: e.target.value }))}
+                        />
+                      </div>
+                      <div className="col-6 col-md-3">
+                        <label className="form-label small fw-bold mb-1">รหัสแผนไทย (Type 4)</label>
+                        <input
+                          className="form-control form-control-sm text-uppercase"
+                          style={{ fontSize: 15, minHeight: 38 }}
+                          value={draft.icd10ThaiMed}
+                          onChange={(e) => setDraft((prev) => ({ ...prev, icd10ThaiMed: e.target.value }))}
+                        />
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </div>
 
-            {/* Operations Card */}
-            <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
-              <div className="card-body p-2 p-md-3">
-                <h2 className="h6 fw-bold mb-2">3. หัตถการแพทย์แผนไทย (เลือกได้หลายรายการ)</h2>
+                {/* Operations Card (Massage mode only) */}
+                <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
+                  <div className="card-body p-2 p-md-3">
+                    <h2 className="h6 fw-bold mb-2">3. หัตถการแพทย์แผนไทย (เลือกได้หลายรายการ)</h2>
 
                 <div className="small fw-bold text-muted mb-1">การบำบัดรักษา:</div>
                 <div className="d-flex flex-wrap gap-2 mb-2">
@@ -1076,13 +1206,67 @@ export default function ThaiMedPage() {
                 )}
               </div>
             </div>
+              </>
+            ) : (
+              <>
+                {/* Quick Symptom Presets & Diagnosis (Herbal mode only) */}
+                <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
+                  <div className="card-body p-2 p-md-3">
+                    <h2 className="h6 fw-bold mb-2">2. อาการสำหรับจ่ายยาสมุนไพร &amp; รหัสวินิจฉัย</h2>
+                    <div className="d-flex flex-wrap gap-1 mb-2">
+                      {THAI_MED_HERBAL_PRESETS.map((preset) => {
+                        const active = draft.icd10Primary === preset.icd10Primary && draft.cc === preset.cc;
+                        return (
+                          <button
+                            key={preset.key}
+                            type="button"
+                            onClick={() => applyHerbalPreset(preset)}
+                            className={`btn btn-sm fw-semibold ${active ? 'btn-success text-white' : 'btn-outline-secondary bg-white'}`}
+                            style={{ borderRadius: 999, fontSize: '.78rem', minHeight: 34 }}
+                          >
+                            {preset.label} ({preset.icd10Primary})
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div className="row g-2">
+                      <div className="col-12 col-md-6">
+                        <label className="form-label small fw-bold mb-1">อาการสำคัญ (CC)</label>
+                        <input
+                          className="form-control form-control-sm"
+                          style={{ fontSize: 15, minHeight: 38 }}
+                          value={draft.cc}
+                          onChange={(e) => setDraft((prev) => ({ ...prev, cc: e.target.value }))}
+                        />
+                      </div>
+                      <div className="col-6 col-md-3">
+                        <label className="form-label small fw-bold mb-1">ICD-10 (Type 1)</label>
+                        <input
+                          className="form-control form-control-sm text-uppercase"
+                          style={{ fontSize: 15, minHeight: 38 }}
+                          value={draft.icd10Primary}
+                          onChange={(e) => setDraft((prev) => ({ ...prev, icd10Primary: e.target.value }))}
+                        />
+                      </div>
+                      <div className="col-6 col-md-3">
+                        <label className="form-label small fw-bold mb-1">รหัสแผนไทย (Type 4)</label>
+                        <input
+                          className="form-control form-control-sm text-uppercase"
+                          style={{ fontSize: 15, minHeight: 38 }}
+                          value={draft.icd10ThaiMed}
+                          onChange={(e) => setDraft((prev) => ({ ...prev, icd10ThaiMed: e.target.value }))}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
 
-            {/* Herbal Medicine Dispensing Card */}
-            <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
-              <div className="card-body p-2 p-md-3">
-                <h2 className="h6 fw-bold mb-2">
-                  4. จ่ายยาสมุนไพรร่วม (รายการที่มีจริงในคลัง HOSxP)
-                </h2>
+                {/* Herbal Medicine Dispensing Card (Herbal mode only) */}
+                <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
+                  <div className="card-body p-2 p-md-3">
+                    <h2 className="h6 fw-bold mb-2">
+                      3. จ่ายยาสมุนไพร (แยก VN จากงานนวด • รายการที่มีจริงในคลัง HOSxP)
+                    </h2>
                 <div className="d-flex flex-wrap gap-1 mb-2">
                   {THAI_MED_HERBAL_DRUGS.map((drug) => {
                     const active = draft.herbalDrugs.some((d) => d.icode === drug.icode);
@@ -1106,8 +1290,7 @@ export default function ThaiMedPage() {
                 {summary.herbalDrugs.length > 0 && (
                   <div className="border rounded-3 p-2 bg-light d-flex flex-column gap-2">
                     {summary.herbalDrugs.map((drug) => {
-                      const isDirectBilling = summary.operations.some((o) => o.icode === '3905558');
-                      const showNedHint = isDirectBilling && drug.nedClaimControl && !drug.nedReason;
+                      const showNedHint = drug.nedClaimControl && !drug.nedReason;
                       return (
                         <div key={drug.icode} className="border-bottom pb-2 last-child-no-border">
                           <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
@@ -1164,6 +1347,8 @@ export default function ThaiMedPage() {
                 )}
               </div>
             </div>
+              </>
+            )}
 
             {/* Result & Summary */}
             <div className="card border-0 shadow-sm" style={{ borderRadius: 16 }}>
@@ -1267,12 +1452,22 @@ export default function ThaiMedPage() {
             {screenDate === bangkokToday() && (
               <div ref={closeBoxRef}>
                 <CloseRightsReview
+                  key={`${selected.personId}:${draft.serviceKind}`}
                   person={selected}
                   kpi="THAI_MED"
-                  serviceName="บริการแพทย์แผนไทย"
+                  serviceKind={draft.serviceKind}
+                  serviceName={
+                    draft.serviceKind === 'herbal'
+                      ? 'จ่ายยาสมุนไพรแพทย์แผนไทย'
+                      : 'หัตถการนวด/ประคบ/อบสมุนไพร'
+                  }
                   date={screenDate}
                   result={summary.serviceText}
-                  saved={Boolean(lastSavedRecord && lastSavedRecord.screenDate === screenDate)}
+                  saved={Boolean(
+                    lastSavedRecord &&
+                      lastSavedRecord.screenDate === screenDate &&
+                      normalizeThaiMedServiceKind(lastSavedRecord.serviceKind, lastSavedRecord) === draft.serviceKind
+                  )}
                   busy={saving}
                   preVerifiedCard={verifiedCard}
                   refreshTrigger={closeRefreshKey}
@@ -1286,9 +1481,14 @@ export default function ThaiMedPage() {
                 <div className="card-body p-3">
                   <h2 className="h6 fw-bold mb-2">ประวัติรับบริการแพทย์แผนไทย ({history.length} ครั้ง)</h2>
                   <div className="d-flex flex-column gap-2 small">
-                    {history.slice(0, 5).map((h) => (
-                      <div key={h.id || h.screenDate} className="d-flex flex-wrap justify-content-between align-items-center gap-2 border rounded-3 p-2">
+                    {history.slice(0, 6).map((h) => {
+                      const hKind = normalizeThaiMedServiceKind(h.serviceKind, h);
+                      return (
+                      <div key={h.id || `${h.screenDate}:${hKind}`} className="d-flex flex-wrap justify-content-between align-items-center gap-2 border rounded-3 p-2">
                         <div>
+                          <span className={`badge me-1 ${hKind === 'herbal' ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-primary-subtle text-primary border border-primary-subtle'}`}>
+                            {hKind === 'herbal' ? '🌿 ยาสมุนไพร' : '💆 นวด/หัตถการ'}
+                          </span>
                           <strong>{h.screenDate}</strong> • {h.cc} • {h.serviceText} ({Number(h.grandTotal || 0).toFixed(2)} บ.)
                           {h.hosxpVn && (
                             <span className="badge bg-light text-dark border ms-1">VN: {h.hosxpVn}</span>
@@ -1314,7 +1514,7 @@ export default function ThaiMedPage() {
                           </span>
                         </div>
                       </div>
-                    ))}
+                    );})}
                   </div>
                 </div>
               </div>

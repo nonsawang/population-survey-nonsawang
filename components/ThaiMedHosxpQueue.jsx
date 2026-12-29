@@ -30,6 +30,7 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
   const [batchBusy, setBatchBusy] = useState(false);
 
   const [statusFilter, setStatusFilter] = useState('all');
+  const [kindFilter, setKindFilter] = useState('all');
   const [placeFilter, setPlaceFilter] = useState('all');
   const [mooFilter, setMooFilter] = useState('');
   const [dateFrom, setDateFrom] = useState('');
@@ -48,6 +49,7 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
       const qs = new URLSearchParams({
         action: 'queue',
         status: statusFilter,
+        kind: kindFilter,
         place: placeFilter,
         moo: mooFilter,
         q: search.trim(),
@@ -71,7 +73,7 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, placeFilter, mooFilter, dateFrom, dateTo, search]);
+  }, [statusFilter, kindFilter, placeFilter, mooFilter, dateFrom, dateTo, search]);
 
   useEffect(() => {
     loadQueue();
@@ -142,7 +144,7 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
     if (!canMutate || batchBusy || selectedKeys.size === 0) return;
     const payloadItems = items
       .filter((it) => selectedKeys.has(it.key) && ['draft', 'failed'].includes(it.queueStatus) && !isTempBlocked(it))
-      .map((it) => ({ personId: it.personId, screenDate: it.screenDate }));
+      .map((it) => ({ personId: it.personId, screenDate: it.screenDate, serviceKind: it.serviceKind || 'massage' }));
     if (payloadItems.length === 0) return;
     setBatchBusy(true);
     setError('');
@@ -180,6 +182,7 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
           action,
           personId: item.personId,
           screenDate: item.screenDate,
+          serviceKind: item.serviceKind || 'massage',
         }),
       });
       const json = await res.json().catch(() => ({}));
@@ -339,9 +342,24 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
             )}
             <button
               type="button"
+              className={`btn btn-sm rounded-pill px-3 ${kindFilter === 'massage' ? 'btn-primary fw-bold' : 'btn-outline-primary'}`}
+              onClick={() => setKindFilter((k) => (k === 'massage' ? 'all' : 'massage'))}
+            >
+              💆 หัตถการนวด ({counts.massage || 0})
+            </button>
+            <button
+              type="button"
+              className={`btn btn-sm rounded-pill px-3 ${kindFilter === 'herbal' ? 'btn-success fw-bold' : 'btn-outline-success'}`}
+              onClick={() => setKindFilter((k) => (k === 'herbal' ? 'all' : 'herbal'))}
+            >
+              🌿 ยาสมุนไพร ({counts.herbal || 0})
+            </button>
+            <button
+              type="button"
               className="btn btn-sm btn-outline-secondary rounded-pill px-3"
               onClick={() => {
                 setStatusFilter('all');
+                setKindFilter('all');
                 setPlaceFilter('all');
                 setMooFilter('');
                 setDateFrom('');
@@ -437,6 +455,12 @@ export default function ThaiMedHosxpQueue({ user, onQueueMutated }) {
                           บ้าน {item.house} ม.{item.moo} • {item.maskedCid}
                         </div>
                         <div className="d-flex flex-wrap gap-1 mt-1">
+                          <span
+                            className={`badge ${item.serviceKind === 'herbal' ? 'bg-success-subtle text-success border border-success-subtle' : 'bg-primary-subtle text-primary border border-primary-subtle'}`}
+                            style={{ fontSize: '.68rem' }}
+                          >
+                            {item.serviceKind === 'herbal' ? '🌿 ยาสมุนไพร' : '💆 หัตถการนวด'}
+                          </span>
                           <span className="badge bg-light text-dark border" style={{ fontSize: '.68rem' }}>
                             {item.screenDate}
                           </span>

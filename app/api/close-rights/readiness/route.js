@@ -241,14 +241,15 @@ export async function POST(request) {
       }
     } else if (personId && kpi === 'THAI_MED') {
       const { url, key } = databaseConfig(true);
-      const snap = await loadSinglePersonThaiMedSnapshot(url, key, personId);
+      const serviceKind = body?.serviceKind === 'herbal' ? 'herbal' : 'massage';
+      const snap = await loadSinglePersonThaiMedSnapshot(url, key, personId, serviceKind);
       if (!snap) {
         blockers.push({ code: 'THAI_MED_PERSON_NOT_FOUND', message: 'ไม่พบข้อมูลผู้รับบริการรายนี้' });
       } else {
         if (!snap.hasTodayService) {
           blockers.push({
             code: 'CURRENT_DAY_THAI_MED_REQUIRED',
-            message: `ต้องบันทึกบริการแพทย์แผนไทยของวันนี้ (${snap.today}) ก่อนปิดสิทธิ์`,
+            message: `ต้องบันทึก${serviceKind === 'herbal' ? 'จ่ายยาสมุนไพร' : 'หัตถการนวด'}ของวันนี้ (${snap.today}) ก่อนปิดสิทธิ์`,
           });
         } else {
           if (snap.syncStatus === 'failed') {
@@ -273,6 +274,7 @@ export async function POST(request) {
 
         statusDetail = {
           today: snap.today,
+          serviceKind,
           screenDate: snap.record?.screenDate || null,
           result: snap.serviceText || null,
           cc: snap.cc || '',

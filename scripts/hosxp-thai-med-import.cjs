@@ -9,7 +9,7 @@ const { readEnvFile } = require('./remote-card-station.cjs');
 const { requireServiceKey, isAllowedSourceUrl } = require('./lan-service-key.cjs');
 const { resolveConfig } = require('./hosxp-thai-med-config.cjs');
 const { inspect } = require('./hosxp-thai-med-preflight.cjs');
-const { stamp, maskCid, targetCheck, writeThaiMedVisit } = require('./hosxp-thai-med-writer.cjs');
+const { stamp, maskCid, normalizeServiceKind, targetCheck, writeThaiMedVisit } = require('./hosxp-thai-med-writer.cjs');
 const { fetchIdentityLinksMap } = require('./hosxp-identity-link-helper.cjs');
 
 const CONFLICT_LABELS_TH = Object.freeze({
@@ -29,6 +29,7 @@ const CONFLICT_LABELS_TH = Object.freeze({
   HERBAL_DRUG_NOT_FOUND: 'ไม่พบรหัสยาสมุนไพรในตาราง drugitems ของ HOSxP',
   VN_COLLISION_RETRY: 'เลข VN ชนกันในวินาทีเดียวกัน กรุณารอสักครู่แล้วรันใหม่',
   REPLAY_PAYLOAD_CHANGED: 'บันทึกเข้า Ledger แล้ว แต่ข้อมูลบนเว็บถูกแก้ไขภายหลัง กรุณาตรวจสอบใน HOSxP',
+  SPLIT_KIND_LEDGER_MIGRATION_REQUIRED: 'ยังไม่ได้รันคำสั่ง SQL แยกประเภทบริการ (service_kind) ในตาราง survey_thai_med_import_ledger ของ HOSxP จึงยังไม่สามารถออก 2 VN/วันได้',
   SOURCE_CHANGED: 'สถานะคิวบนเว็บถูกเปลี่ยนระหว่างรัน กรุณาตรวจสอบอีกครั้ง',
   IMPORT_BUSY: 'ระบบกำลังประมวลผลรายการนี้อยู่ กรุณารอสักครู่',
 });
@@ -70,19 +71,21 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
     const d = parseDetails(row.details);
     const sd = String(d.screenDate || '').trim();
     if (!sd) continue;
-    const key = `${pid}:${sd}`;
+    const kind = normalizeServiceKind(d);
+    const key = `${pid}:${sd}:${kind}`;
     if (latestSyncByKey.has(key)) continue;
-    latestSyncByKey.set(key, { ...d, loggedBy: row.username || '', loggedAt: row.created_at || '' });
+    latestSyncByKey.set(key, { ...d, serviceKind: kind, loggedBy: row.username || '', loggedAt: row.created_at || '' });
   }
 
   const approvedEntries = [];
   for (const [key, state] of latestSyncByKey.entries()) {
     if (state.status !== 'approved') continue;
-    const idx = key.lastIndexOf(':');
-    const pid = key.slice(0, idx);
-    const sd = key.slice(idx + 1);
+    const parts = key.split(':');
+    const kind = parts.pop();
+    const sd = parts.pop();
+    const pid = parts.join(':');
     if (personId && pid !== personId) continue;
-    approvedEntries.push({ key, personId: pid, screenDate: sd, state });
+    approvedEntries.push({ key, personId: pid, screenDate: sd, serviceKind: kind, state });
   }
   if (approvedEntries.length === 0) return { candidates: [] };
 
@@ -118,14 +121,16 @@ async function fetchApprovedCandidates(source, { personId = null, limit = 5 } = 
     const d = parseDetails(row.details);
     const sd = String(d.screenDate || '').trim();
     if (!pid || !sd) continue;
-    const k = `${pid}:${sd}`;
-    if (!latestSvcByKey.has(k)) latestSvcByKey.set(k, d);
+    const kind = normalizeServiceKind(d);
+    const k = `${pid}:${sd}:${kind}`;
+    if (!latestSvcByKey.has(k)) latestSvcByKey.set(k, { ...d, serviceKind: kind });
   }
 
   const candidates = sliced
     .map((entry) => ({
       personId: entry.personId,
       screenDate: entry.screenDate,
+      serviceKind: entry.serviceKind,
       person: popMap.get(entry.personId) || { person_id: entry.personId },
       linkedIdentity: linksMap.get(entry.personId) || null,
       record: latestSvcByKey.get(entry.key) || null,
@@ -229,7 +234,11 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
               .limit(20);
             const match = (latestRows || [])
               .map((r) => parseDetails(r.details))
-              .find((d) => String(d.screenDate || '') === c.screenDate);
+              .find(
+                (d) =>
+                  String(d.screenDate || '') === c.screenDate &&
+                  normalizeServiceKind(d) === c.serviceKind
+              );
             if (!match || match.status !== 'approved') {
               throw new Error('SOURCE_CHANGED');
             }
@@ -239,6 +248,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
         await logSyncStatus(source, c.personId, {
           status: 'synced',
           screenDate: c.screenDate,
+          serviceKind: c.serviceKind,
           hosxpVn: res.hosxpVn,
           healthMedServiceId: res.healthMedServiceId,
           healthMedQueueId: res.healthMedQueueId,
@@ -254,6 +264,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
         results.push({
           personId: c.personId,
           screenDate: c.screenDate,
+          serviceKind: c.serviceKind,
           maskedCid,
           status: 'synced',
           hosxpVn: res.hosxpVn,
@@ -268,6 +279,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
           await logSyncStatus(source, c.personId, {
             status: 'failed',
             screenDate: c.screenDate,
+            serviceKind: c.serviceKind,
             code,
             error: message,
             maskedCid,
@@ -279,6 +291,7 @@ async function runImport(envCfg, args = process.argv.slice(2)) {
         results.push({
           personId: c.personId,
           screenDate: c.screenDate,
+          serviceKind: c.serviceKind,
           maskedCid,
           status: 'failed',
           code,

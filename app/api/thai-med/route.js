@@ -11,6 +11,7 @@ import {
   buildThaiMedAuditDetails,
   computeThaiMedSummary,
   maskCidForThaiMed,
+  normalizeThaiMedServiceKind,
   parseThaiMedCloseIntentRow,
 } from '@/lib/thai-med-service.mjs';
 import { filterBatchApprovableThaiMed } from '@/lib/queue-quick-filters.mjs';
@@ -98,6 +99,7 @@ export async function GET(request) {
 
     if (action === 'queue') {
       const statusFilter = String(searchParams.get('status') || 'all').trim();
+      const kindFilter = String(searchParams.get('kind') || 'all').trim();
       const placeFilter = String(searchParams.get('place') || 'all').trim();
       const mooFilter = String(searchParams.get('moo') || '').trim();
       const dateFrom = String(searchParams.get('dateFrom') || '').trim();
@@ -125,9 +127,10 @@ export async function GET(request) {
         const d = parseDetails(row.details);
         const sd = String(d.screenDate || '').trim();
         if (!pid || !sd) continue;
-        const k = `${pid}:${sd}`;
+        const kind = normalizeThaiMedServiceKind(d.serviceKind, d);
+        const k = `${pid}:${sd}:${kind}`;
         if (!latestSvcByKey.has(k)) {
-          latestSvcByKey.set(k, { id: row.id, ...d, recordedBy: d.recordedBy || row.username || '', createdAt: row.created_at || '' });
+          latestSvcByKey.set(k, { id: row.id, ...d, serviceKind: kind, recordedBy: d.recordedBy || row.username || '', createdAt: row.created_at || '' });
         }
       }
 
@@ -137,9 +140,10 @@ export async function GET(request) {
         const d = parseDetails(row.details);
         const sd = String(d.screenDate || '').trim();
         if (!pid || !sd) continue;
-        const k = `${pid}:${sd}`;
+        const kind = normalizeThaiMedServiceKind(d.serviceKind);
+        const k = `${pid}:${sd}:${kind}`;
         if (!latestSyncByKey.has(k)) {
-          latestSyncByKey.set(k, { ...d, loggedBy: row.username || '', loggedAt: row.created_at || '' });
+          latestSyncByKey.set(k, { ...d, serviceKind: kind, loggedBy: row.username || '', loggedAt: row.created_at || '' });
         }
       }
 
@@ -148,10 +152,12 @@ export async function GET(request) {
       for (const row of closeRes.ok && Array.isArray(closeRes.body) ? closeRes.body : []) {
         const c = parseThaiMedCloseIntentRow(row);
         if (!c) continue;
-        const vnKey = `${c.personId}::${c.vn}`;
-        if (!closeByVn.has(vnKey)) closeByVn.set(vnKey, c);
+        if (c.vn) {
+          const vnKey = `${c.personId}::${c.vn}`;
+          if (!closeByVn.has(vnKey)) closeByVn.set(vnKey, c);
+        }
         if (c.screenDate) {
-          const dateKey = `${c.personId}:${c.screenDate}`;
+          const dateKey = `${c.personId}:${c.screenDate}:${normalizeThaiMedServiceKind(c.serviceKind)}`;
           if (!closeByKey.has(dateKey)) closeByKey.set(dateKey, c);
         }
       }
@@ -176,7 +182,7 @@ export async function GET(request) {
         loadIdentityLinksMap(url, key, pids),
       ]);
 
-      const counts = { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, outreach: 0 };
+      const counts = { total: 0, draft: 0, approved: 0, synced: 0, failed: 0, outreach: 0, massage: 0, herbal: 0 };
       const villageSet = new Set();
       const items = [];
 
@@ -184,16 +190,19 @@ export async function GET(request) {
         const pop = popMap.get(rec.personId) || {};
         const sync = latestSyncByKey.get(k) || {};
         const queueStatus = ['approved', 'synced', 'failed'].includes(sync.status) ? sync.status : 'draft';
+        const kind = normalizeThaiMedServiceKind(rec.serviceKind, rec);
         const place = rec.inHospcodeService === 'Y' ? 'Y' : 'N';
         const mooVal = String(pop.moo || '').trim();
         const fullname = `${pop.title || ''}${pop.fname || ''} ${pop.lname || ''}`.trim() || rec.personId;
 
         counts.total += 1;
         counts[queueStatus] += 1;
+        counts[kind] += 1;
         if (place === 'N') counts.outreach += 1;
         if (mooVal && mooVal !== '-') villageSet.add(mooVal);
 
         if (statusFilter !== 'all' && queueStatus !== statusFilter) continue;
+        if (kindFilter !== 'all' && kind !== kindFilter) continue;
         if (placeFilter !== 'all' && place !== placeFilter) continue;
         if (mooFilter && mooVal !== mooFilter) continue;
         if (dateFrom && rec.screenDate < dateFrom) continue;
@@ -221,6 +230,7 @@ export async function GET(request) {
           moo: mooVal || '-',
           maskedCid: rec.maskedCid || maskCidForThaiMed(pop.cid),
           screenDate: rec.screenDate,
+          serviceKind: kind,
           inHospcodeService: place,
           bodyZoneKey: rec.bodyZoneKey || '',
           organId: Number(rec.organId || 46),
@@ -297,7 +307,9 @@ export async function GET(request) {
       for (const s of syncRes.ok && Array.isArray(syncRes.body) ? syncRes.body : []) {
         const d = parseDetails(s.details);
         const sd = String(d.screenDate || '').trim();
-        if (sd && !syncByDate.has(sd)) syncByDate.set(sd, d);
+        const kind = normalizeThaiMedServiceKind(d.serviceKind);
+        const keyDK = `${sd}:${kind}`;
+        if (sd && !syncByDate.has(keyDK)) syncByDate.set(keyDK, d);
       }
 
       const closeByVn = new Map();
@@ -305,20 +317,26 @@ export async function GET(request) {
       for (const crow of closeRes.ok && Array.isArray(closeRes.body) ? closeRes.body : []) {
         const c = parseThaiMedCloseIntentRow(crow);
         if (!c) continue;
-        if (!closeByVn.has(c.vn)) closeByVn.set(c.vn, c);
-        if (c.screenDate && !closeByDate.has(c.screenDate)) closeByDate.set(c.screenDate, c);
+        if (c.vn && !closeByVn.has(c.vn)) closeByVn.set(c.vn, c);
+        if (c.screenDate) {
+          const keyDK = `${c.screenDate}:${normalizeThaiMedServiceKind(c.serviceKind)}`;
+          if (!closeByDate.has(keyDK)) closeByDate.set(keyDK, c);
+        }
       }
 
       const history = (logRes.ok && Array.isArray(logRes.body) ? logRes.body : []).map((row) => {
         const d = parseDetails(row.details);
-        const sync = syncByDate.get(d.screenDate);
+        const kind = normalizeThaiMedServiceKind(d.serviceKind, d);
+        const keyDK = `${d.screenDate}:${kind}`;
+        const sync = syncByDate.get(keyDK);
         const closeInfo =
           (sync?.hosxpVn && closeByVn.get(sync.hosxpVn)) ||
-          closeByDate.get(d.screenDate) ||
+          closeByDate.get(keyDK) ||
           null;
         return {
           id: row.id,
           ...d,
+          serviceKind: kind,
           hosxpSyncStatus: sync?.status || 'draft',
           hosxpVn: sync?.hosxpVn || '',
           closeInfo: closeInfo
@@ -542,6 +560,7 @@ export async function POST(request) {
         details: JSON.stringify({
           status: 'approved',
           screenDate: v.screenDate,
+          serviceKind: v.serviceKind || 'massage',
           approvedBy: approver,
           approvedAt: nowIso,
           maskedCid: maskCidForThaiMed(popCidMap.get(v.personId)),
@@ -566,6 +585,7 @@ export async function POST(request) {
     if (action === 'approve' || action === 'cancel_approval') {
       const personId = String(body?.personId || '').trim();
       const screenDate = String(body?.screenDate || '').trim().slice(0, 10);
+      const serviceKind = normalizeThaiMedServiceKind(body?.serviceKind);
       if (!personId || !/^\d{4}-\d{2}-\d{2}$/.test(screenDate)) {
         return authResponse({ error: 'ข้อมูลไม่ครบถ้วนหรือไม่ถูกต้อง' }, 400);
       }
@@ -588,6 +608,7 @@ export async function POST(request) {
           ? {
               status: 'approved',
               screenDate,
+              serviceKind,
               approvedBy: user.displayName || user.username || 'staff',
               approvedAt: new Date().toISOString(),
               maskedCid: maskCidForThaiMed(pop?.cid),
@@ -595,6 +616,7 @@ export async function POST(request) {
           : {
               status: 'draft',
               screenDate,
+              serviceKind,
               cancelledBy: user.displayName || user.username || 'staff',
               updatedAt: new Date().toISOString(),
             };
@@ -632,8 +654,11 @@ export async function POST(request) {
     }
 
     const summary = computeThaiMedSummary(draft);
-    if (summary.operations.length === 0 && summary.herbalDrugs.length === 0) {
-      return authResponse({ error: 'กรุณาเลือกอย่างน้อย 1 หัตถการ หรือ 1 รายการยาสมุนไพร' }, 400);
+    if (summary.serviceKind === 'massage' && summary.operations.length === 0) {
+      return authResponse({ error: 'กรุณาเลือกอย่างน้อย 1 หัตถการนวด/ประคบ/อบสมุนไพร' }, 400);
+    }
+    if (summary.serviceKind === 'herbal' && summary.herbalDrugs.length === 0) {
+      return authResponse({ error: 'กรุณาเลือกอย่างน้อย 1 รายการยาสมุนไพร' }, 400);
     }
 
     const popRes = await fetchJson(
@@ -673,6 +698,7 @@ export async function POST(request) {
         details: JSON.stringify({
           status: 'approved',
           screenDate,
+          serviceKind: details.serviceKind,
           approvedBy: user.displayName || user.username || 'staff',
           approvedAt: new Date().toISOString(),
           maskedCid: details.maskedCid,

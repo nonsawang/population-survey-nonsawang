@@ -93,24 +93,42 @@ function isValidPastOrTodayDate(rawDate, today) {
 
 const normalized = (v) => String(v || '').trim().replace(/\s+/g, ' ');
 
-function ledgerKeyFor(personId, screenDate) {
+function normalizeServiceKind(record = {}) {
+  const s = String(record?.serviceKind || '').trim().toLowerCase();
+  if (s === 'herbal') return 'herbal';
+  if (s === 'massage') return 'massage';
+  const ops = Array.isArray(record?.operations) ? record.operations : [];
+  const drugs = Array.isArray(record?.herbalDrugs) ? record.herbalDrugs : [];
+  if (ops.length === 0 && drugs.length > 0) return 'herbal';
+  return 'massage';
+}
+
+function ledgerKeyFor(personId, screenDate, serviceKind = 'massage') {
+  const kind = String(serviceKind || '').trim().toLowerCase() === 'herbal' ? 'herbal' : 'massage';
+  const base = `thai-med:${String(personId || '').trim()}:${String(screenDate || '').trim()}`;
   return createHash('sha256')
-    .update(`thai-med:${String(personId || '').trim()}:${String(screenDate || '').trim()}`)
+    .update(kind === 'herbal' ? `${base}:herbal` : base)
     .digest('hex');
 }
 
 function payloadHash({ personId, screenDate, record = {}, policyVersion }) {
-  const ops = (Array.isArray(record.operations) ? record.operations : [])
-    .map((o) => `${o.itemId}:${o.minutes || 0}:${o.icode || ''}:${o.price || 0}`)
-    .sort();
-  const drugs = (Array.isArray(record.herbalDrugs) ? record.herbalDrugs : [])
-    .map((d) => `${d.icode}:${d.qty || 1}:${String(d.nedReason || '').trim().toUpperCase()}`)
-    .sort();
+  const serviceKind = normalizeServiceKind(record);
+  const ops = serviceKind === 'massage'
+    ? (Array.isArray(record.operations) ? record.operations : [])
+        .map((o) => `${o.itemId}:${o.minutes || 0}:${o.icode || ''}:${o.price || 0}`)
+        .sort()
+    : [];
+  const drugs = serviceKind === 'herbal'
+    ? (Array.isArray(record.herbalDrugs) ? record.herbalDrugs : [])
+        .map((d) => `${d.icode}:${d.qty || 1}:${String(d.nedReason || '').trim().toUpperCase()}`)
+        .sort()
+    : [];
   return createHash('sha256')
     .update(
       JSON.stringify({
         personId: String(personId || '').trim(),
         screenDate: String(screenDate || '').trim(),
+        serviceKind,
         inHospcodeService: record.inHospcodeService === 'Y' ? 'Y' : 'N',
         icd10Primary: String(record.icd10Primary || '').trim().toUpperCase(),
         icd10ThaiMed: String(record.icd10ThaiMed || '').trim().toUpperCase(),
@@ -258,8 +276,9 @@ async function writeThaiMedAttempt(
 ) {
   const pid = String(person?.person_id || '').trim();
   const screenDate = String(record?.screenDate || record?.screen_date || '').trim();
-  const ledgerKey = ledgerKeyFor(pid, screenDate);
-  const hash = payloadHash({ personId: pid, screenDate, record, policyVersion: cfg.policyVersion });
+  const serviceKind = normalizeServiceKind(record);
+  const ledgerKey = ledgerKeyFor(pid, screenDate, serviceKind);
+  const hash = payloadHash({ personId: pid, screenDate, record: { ...record, serviceKind }, policyVersion: cfg.policyVersion });
 
   const lock = `survey-thai-med:${ledgerKey.slice(0, 32)}`;
   const [[acquired]] = await db.execute('SELECT GET_LOCK(?,5) ok', [lock]);
@@ -304,6 +323,7 @@ async function writeThaiMedAttempt(
         committed = true;
         return {
           status: 'synced',
+          serviceKind,
           hosxpVn: String(old[0].vn),
           healthMedServiceId: Number(old[0].health_med_service_id),
           healthMedQueueId: Number(old[0].health_med_queue_id),
@@ -347,7 +367,15 @@ async function writeThaiMedAttempt(
     if (Number(vnExists.n) > 0) fail('VN_COLLISION_RETRY');
 
     const nowDatetime = `${screenDate} ${at.time}`;
-    const maxOpMinutes = (Array.isArray(record.operations) ? record.operations : []).reduce(
+    const rawOps = Array.isArray(record.operations) ? record.operations : [];
+    const rawDrugs = Array.isArray(record.herbalDrugs) ? record.herbalDrugs : [];
+    // Strict mode separation: massage writes ONLY operations; herbal writes ONLY herbal drugs.
+    const ops = serviceKind === 'massage' ? rawOps : [];
+    const drugs = serviceKind === 'herbal' ? rawDrugs : [];
+    if (ops.length === 0 && drugs.length === 0) {
+      fail('EMPTY_SERVICE_NOT_ALLOWED');
+    }
+    const maxOpMinutes = ops.reduce(
       (max, o) => Math.max(max, Number(o?.minutes || 0)),
       0
     );
@@ -486,16 +514,15 @@ async function writeThaiMedAttempt(
       health_med_service_treatment_id: treatmentId,
       health_med_service_id: serviceId,
       health_med_treatment_type_id: 1,
-      health_med_treatment_subtype_id: 2,
+      health_med_treatment_subtype_id: serviceKind === 'herbal' ? 1 : 2,
     });
 
-    // 6. Insert opitemrece (OPD fee + paid Thai Med ops + herbal drugs) & health_med_service_operation
+    // 6. Insert opitemrece (either Thai Med ops OR herbal drugs, strictly separated) & health_med_service_operation
     let itemNo = 0;
     let operationTotal = 0;
     let drugTotal = 0;
     const opdFee = 0;
 
-    const ops = Array.isArray(record.operations) ? record.operations : [];
     for (const op of ops) {
       let opiGuid = null;
       const opIcode = String(op.icode || '').trim();
@@ -543,7 +570,6 @@ async function writeThaiMedAttempt(
       });
     }
 
-    const drugs = Array.isArray(record.herbalDrugs) ? record.herbalDrugs : [];
     for (const d of drugs) {
       const icode = String(d.icode || '').trim();
       const qty = Math.max(1, Math.min(200, Math.round(Number(d.qty || 1))));
@@ -638,13 +664,19 @@ async function writeThaiMedAttempt(
       count_in_year: 1,
     });
 
+    const [kindColRows] = await db.execute(
+      "SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE table_schema=DATABASE() AND table_name='survey_thai_med_import_ledger' AND column_name='service_kind'"
+    );
+    const hasServiceKindCol = Number(kindColRows?.[0]?.n || 0) > 0;
+
     // 8. Record idempotent ledger row
-    await insert(db, 'survey_thai_med_import_ledger', {
+    const ledgerRow = {
       ledger_key: ledgerKey,
       person_id: pid,
       hn: check.hn,
       vn,
       screen_date: screenDate,
+      ...(hasServiceKindCol ? { service_kind: serviceKind } : {}),
       health_med_service_id: serviceId,
       health_med_queue_id: queueId,
       operation_count: ops.length,
@@ -654,13 +686,25 @@ async function writeThaiMedAttempt(
       payload_hash: hash,
       imported_at: nowDatetime,
       policy_version: cfg.policyVersion,
-    });
+    };
+    try {
+      await insert(db, 'survey_thai_med_import_ledger', ledgerRow);
+    } catch (ldgErr) {
+      if (
+        !hasServiceKindCol &&
+        (ldgErr?.code === 'ER_DUP_ENTRY' || String(ldgErr?.message || '').includes('survey_thai_med_hn_date'))
+      ) {
+        fail('SPLIT_KIND_LEDGER_MIGRATION_REQUIRED');
+      }
+      throw ldgErr;
+    }
 
     await db.commit();
     committed = true;
 
     return {
       status: 'synced',
+      serviceKind,
       hosxpVn: vn,
       healthMedServiceId: serviceId,
       healthMedQueueId: queueId,
@@ -694,6 +738,7 @@ async function writeThaiMedVisit(db, params) {
 module.exports = {
   stamp,
   computeServiceStartTime,
+  normalizeServiceKind,
   vnFor,
   validCid,
   maskCid,
