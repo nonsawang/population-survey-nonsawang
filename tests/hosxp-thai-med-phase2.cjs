@@ -257,7 +257,7 @@ async function runTests() {
   assert.equal(res.status, 'synced');
   assert.equal(res.operationCount, 1);
   assert.equal(res.drugCount, 2);
-  assert.equal(res.totalPrice, 465); // 250 + 40 + 75 + 100
+  assert.equal(res.totalPrice, 365); // 250 + 40 + 75 (no 100 THB OPD fee)
   assert.equal(db.state.ovsts.length, 1);
   assert.equal(db.state.ovstSeqs.length, 1);
   assert.equal(db.state.visitPttypes.length, 1);
@@ -273,17 +273,18 @@ async function runTests() {
   assert.equal(db.state.queues.length, 1);
   assert.equal(db.state.treatments.length, 1);
   assert.equal(db.state.operations.length, 1);
-  assert.equal(db.state.opitemreces.length, 4); // OPD fee + op + 2 herbal drugs
+  assert.equal(db.state.opitemreces.length, 3); // op + 2 herbal drugs (no 3000909 OPD fee)
+  assert.equal(db.state.opitemreces.some((o) => o.icode === '3000909'), false);
   const opiLinked = db.state.opitemreces.find((o) => o.icode === '3903052');
   assert.equal(opiLinked.hos_guid, db.state.operations[0].opi_guid);
   const herbRow = db.state.opitemreces.find((o) => o.icode === '1660112');
   assert.equal(herbRow.income, '03');
   assert.equal(herbRow.sub_type, '1');
-  assert.equal(db.state.vnStats[0].income, 465);
+  assert.equal(db.state.vnStats[0].income, 365);
   assert.equal(db.state.vnStats[0].paid_money, 0);
   assert.equal(db.state.vnStats[0].inc11, 250);
   assert.equal(db.state.vnStats[0].inc12, 115);
-  assert.equal(db.state.vnStats[0].inc14, 100);
+  assert.equal(db.state.vnStats[0].inc14, 0);
   assert.equal(db.state.ledger.length, 1);
 
   // 4B. Temp P-... blocked

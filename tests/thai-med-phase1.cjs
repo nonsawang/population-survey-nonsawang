@@ -12,6 +12,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   // 1. Default outreach mode ('N') & live HN 0020117 reference mapping
   const dflt = tm.createDefaultThaiMedDraft();
   assert.equal(dflt.inHospcodeService, 'N', 'Must default to outreach (N)');
+  assert.equal(dflt.includeOpdFee, false, 'Must not include 100 THB OPD fee');
   assert.equal(dflt.operations[0].itemId, 63);
 
   const armZone = tm.THAI_MED_BODY_ZONES.find((z) => z.key === 'arm');
@@ -19,7 +20,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   assert.equal(armZone.icd10ThaiMed, 'U7503');
   assert.equal(armZone.organId, 33);
 
-  // 2. HN 0020117 exact summary total = 250 + 100 = 350
+  // 2. Summary total without 100 THB OPD fee = 250
   const sRef = tm.computeThaiMedSummary({
     ...dflt,
     bodyZoneKey: 'arm',
@@ -29,13 +30,18 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
     vitals: { bps: '117', bpd: '72', pulse: '80', temperature: '37', bw: '51', height: '155' },
   });
   assert.equal(sRef.operationTotal, 250);
-  assert.equal(sRef.opdFee, 100);
-  assert.equal(sRef.grandTotal, 350);
+  assert.equal(sRef.opdFee, 0);
+  assert.equal(sRef.grandTotal, 250);
   assert.equal(sRef.bmi, 21.228);
   assert.deepEqual(sRef.icd10Codes, ['M6263', 'U7503']);
   assert.equal(sRef.safety.hasRedFlag, false);
 
-  // 3. Herbal medicines calculation (ครีมไพล 40 + เถาวัลย์เปรียง x20 = 75 -> + 350 = 465)
+  // Even legacy drafts with includeOpdFee: true must not add 100 THB OPD fee
+  const sLegacyOpd = tm.computeThaiMedSummary({ ...dflt, includeOpdFee: true });
+  assert.equal(sLegacyOpd.opdFee, 0);
+  assert.equal(sLegacyOpd.grandTotal, 250);
+
+  // 3. Herbal medicines calculation (ครีมไพล 40 + เถาวัลย์เปรียง x20 = 75 -> + 250 = 365)
   const sWithHerbs = tm.computeThaiMedSummary({
     ...dflt,
     herbalDrugs: [
@@ -44,7 +50,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
     ],
   });
   assert.equal(sWithHerbs.drugTotal, 115);
-  assert.equal(sWithHerbs.grandTotal, 465);
+  assert.equal(sWithHerbs.grandTotal, 365);
 
   // 4. Promotion operation auto-adds U778 when thaiMed empty
   const sPromote = tm.computeThaiMedSummary({
@@ -67,7 +73,8 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
   assert.equal(sDirect.operations.length, 1);
   assert.equal(sDirect.operations[0].icode, '3905558');
   assert.equal(sDirect.operationTotal, 250);
-  assert.equal(sDirect.grandTotal, 350);
+  assert.equal(sDirect.opdFee, 0);
+  assert.equal(sDirect.grandTotal, 250);
 
   // Mutual exclusion: passing both UC and Direct-Billing keeps only 1 (never bills 500)
   const sBoth = tm.computeThaiMedSummary({

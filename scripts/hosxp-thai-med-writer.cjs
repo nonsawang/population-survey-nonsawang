@@ -92,7 +92,7 @@ function payloadHash({ personId, screenDate, record = {}, policyVersion }) {
         organId: Number(record.organId || 46),
         providerId: Number(record.providerId || 9),
         resultId: Number(record.resultId || 3),
-        includeOpdFee: record.includeOpdFee !== false,
+        includeOpdFee: false,
         ops,
         drugs,
         policyVersion,
@@ -461,33 +461,7 @@ async function writeThaiMedAttempt(
     let itemNo = 0;
     let operationTotal = 0;
     let drugTotal = 0;
-    let opdFee = 0;
-
-    if (record.includeOpdFee !== false) {
-      itemNo += 1;
-      opdFee = cfg.mapping.opdServicePrice;
-      await insert(db, 'opitemrece', {
-        hos_guid: guid(),
-        vn,
-        hn: check.hn,
-        icode: cfg.mapping.opdServiceIcode,
-        qty: 1,
-        unitprice: opdFee,
-        sum_price: opdFee,
-        cost: 0,
-        vstdate: screenDate,
-        vsttime: at.time,
-        rxdate: screenDate,
-        doctor: cfg.mapping.doctor,
-        sub_type: '3',
-        pttype: right.pttype,
-        income: '12',
-        staff: cfg.mapping.staff,
-        paidst: right.paidst || '02',
-        item_no: itemNo,
-        last_modified: nowDatetime,
-      });
-    }
+    const opdFee = 0;
 
     const ops = Array.isArray(record.operations) ? record.operations : [];
     for (const op of ops) {

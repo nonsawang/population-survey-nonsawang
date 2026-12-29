@@ -231,7 +231,7 @@ export async function GET(request) {
           resultId: Number(rec.resultId || 3),
           nextAppointmentDate: rec.nextAppointmentDate || '',
           note: rec.note || '',
-          includeOpdFee: rec.includeOpdFee !== false,
+          includeOpdFee: false,
           operations: Array.isArray(rec.operations) ? rec.operations : [],
           herbalDrugs: Array.isArray(rec.herbalDrugs) ? rec.herbalDrugs : [],
           vitals: rec.vitals || {},

@@ -17,7 +17,6 @@ import {
   resolveThaiMedOperation,
   suggestNextThaiMedAppointmentDate,
   THAI_MED_HERBAL_DRUGS,
-  THAI_MED_OPD_FEE,
   THAI_MED_OPERATIONS,
   THAI_MED_PLACES,
   THAI_MED_PROVIDERS,
@@ -183,7 +182,7 @@ export default function ThaiMedPage() {
               organId: Number(todayRec.organId || prev.organId),
               providerId: Number(todayRec.providerId || prev.providerId),
               resultId: Number(todayRec.resultId || prev.resultId),
-              includeOpdFee: todayRec.includeOpdFee !== false,
+              includeOpdFee: false,
               operations: Array.isArray(todayRec.operations)
                 ? todayRec.operations
                     .map((o) => {
@@ -962,16 +961,6 @@ export default function ThaiMedPage() {
                     ))}
                   </div>
                 )}
-
-                <label className="d-flex align-items-center gap-2 small mt-2" style={{ cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    className="form-check-input mt-0"
-                    checked={draft.includeOpdFee !== false}
-                    onChange={(e) => setDraft((prev) => ({ ...prev, includeOpdFee: e.target.checked }))}
-                  />
-                  <span>คิด{THAI_MED_OPD_FEE.name} ({THAI_MED_OPD_FEE.icode} • {THAI_MED_OPD_FEE.price} บ.)</span>
-                </label>
               </div>
             </div>
 
