@@ -296,10 +296,27 @@ export async function POST(request) {
       effectiveQueueEnabled &&
       ['FOBT', 'HEP', 'THAI_MED'].includes(kpi) &&
       (personId ? blockers.length === 0 && !statusDetail?.intent : true);
+    const canPreQueue =
+      !isReadOnly() &&
+      effectiveQueueEnabled &&
+      (kpi === 'THAI_MED' || kpi === 'HEP') &&
+      Boolean(
+        personId &&
+          !statusDetail?.intent &&
+          ((kpi === 'THAI_MED' &&
+            statusDetail?.hasTodayService &&
+            statusDetail?.isApproved &&
+            !statusDetail?.isImported) ||
+            (kpi === 'HEP' &&
+              statusDetail?.hasTodayHep &&
+              statusDetail?.isApproved &&
+              !statusDetail?.isImported))
+      );
 
     return authResponse({
       canSubmit: false,
       canRequest: readyToQueue,
+      canPreQueue,
       transport: kpi === 'HEP' || kpi === 'THAI_MED' ? 'direct' : agentEnabled ? 'agent' : 'direct',
       queueEnabled: effectiveQueueEnabled,
       manualOnly: true,

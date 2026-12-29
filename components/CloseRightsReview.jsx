@@ -17,7 +17,7 @@ import {
   shouldAutoPollReadiness,
 } from '@/lib/close-rights-identity.mjs';
 
-const MAX_AUTO_POLL_ROUNDS = 24;
+const MAX_AUTO_POLL_ROUNDS = 30;
 
 const INTENT_STATE_LABELS = {
   pending: { badge: 'text-bg-info', text: 'อยู่ในคิวรอตัวเชื่อม LAN ส่งปิดสิทธิ์ สปสช.' },
@@ -35,7 +35,19 @@ function virusLabel(hbv, hcv) {
   return parts.join(' / ');
 }
 
-export default function CloseRightsReview({ person, kpi, serviceName, date, result, saved, busy }) {
+export default function CloseRightsReview({
+  person,
+  kpi,
+  serviceName,
+  date,
+  result,
+  saved,
+  busy,
+  preVerifiedCard = null,
+  refreshTrigger = 0,
+  autoCloseOnVn = false,
+  onVerifiedProofChange = null,
+}) {
   const price = closeRightsPrice(kpi);
   const [reading, setReading] = useState(false);
   const [readiness, setReadiness] = useState(null);
@@ -161,7 +173,30 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
     if (person?.personId && (kpi === 'FOBT' || kpi === 'HEP' || kpi === 'THAI_MED')) {
       checkReadiness();
     }
-  }, [person?.personId, kpi, saved, checkReadiness]);
+  }, [person?.personId, kpi, saved, refreshTrigger, checkReadiness]);
+
+  // Carry over smartcard read done when opening the form (no need to read card twice)
+  useEffect(() => {
+    if (intent || matched || !preVerifiedCard?.cid || !person?.cid) return;
+    const preCid = cleanCidDigits(preVerifiedCard.cid);
+    const personCid = cleanCidDigits(person.cid);
+    if (!/^\d{13}$/.test(preCid) || preCid !== personCid) return;
+    setMatched(true);
+    setCardVerifiedVia(preVerifiedCard.viaText || 'อ่านบัตรตอนเปิดรายการ');
+    setVerificationProof(
+      preVerifiedCard.proof || {
+        method: VERIFICATION_METHODS.SMARTCARD_LOCAL,
+        sawPhysicalCard: true,
+      }
+    );
+    setReviewed(true);
+  }, [preVerifiedCard, person?.cid, intent, matched]);
+
+  useEffect(() => {
+    if (typeof onVerifiedProofChange === 'function') {
+      onVerifiedProofChange(matched ? verificationProof : null);
+    }
+  }, [matched, verificationProof, onVerifiedProofChange]);
 
   // Notify when VN or Authen Code arrives during polling
   useEffect(() => {
@@ -202,7 +237,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
         }
         setAutoPollRound((prev) => prev + 1);
         await checkReadiness();
-      }, 5000);
+      }, 3000);
     };
 
     const handleVisibility = () => {
@@ -262,7 +297,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
         if (!res.ok || !data?.ok) {
           throw new Error(data?.error || 'อนุมัติบริการแพทย์แผนไทยส่ง LAN ไม่สำเร็จ');
         }
-        setMessage('อนุมัติบริการแพทย์แผนไทยส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว ระบบกำลังเช็กเลข VN ให้อัตโนมัติทุก 5 วินาที…');
+        setMessage('อนุมัติบริการแพทย์แผนไทยส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว ระบบกำลังเช็กเลข VN ให้อัตโนมัติทุก 3 วินาที…');
         setAutoPollPaused(false);
         setAutoPollRound(0);
         await checkReadiness();
@@ -284,7 +319,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
         if (!res.ok || !data?.ok) {
           throw new Error(data?.error || 'อนุมัติส่ง LAN ไม่สำเร็จ');
         }
-        setMessage('อนุมัติผล HBV/HCV ส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว ระบบกำลังเช็กเลข VN ให้อัตโนมัติทุก 5 วินาที…');
+        setMessage('อนุมัติผล HBV/HCV ส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว ระบบกำลังเช็กเลข VN ให้อัตโนมัติทุก 3 วินาที…');
         setAutoPollPaused(false);
         setAutoPollRound(0);
         await checkReadiness();
@@ -303,7 +338,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
         });
         if (prepErr) throw new Error(prepErr.message || 'เตรียมรายการส่ง HOSxP ไม่สำเร็จ');
       }
-      setMessage('อนุมัติและส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว ระบบกำลังเช็กเลข VN ให้อัตโนมัติทุก 5 วินาที…');
+      setMessage('อนุมัติและส่งเข้าคิวตัวเชื่อม LAN เรียบร้อยแล้ว ระบบกำลังเช็กเลข VN ให้อัตโนมัติทุก 3 วินาที…');
       setAutoPollPaused(false);
       setAutoPollRound(0);
       await checkReadiness();
@@ -314,8 +349,10 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
     }
   }
 
-  async function requestClose() {
-    if (submitLock.current || !matched || !reviewed || !saved || busy || readiness?.canRequest !== true) return;
+  async function requestClose({ forceAllowPending = false } = {}) {
+    const canSend = readiness?.canRequest === true || readiness?.canPreQueue === true;
+    const sendAllowPending = Boolean(forceAllowPending || (readiness?.canPreQueue && !readiness?.canRequest));
+    if (submitLock.current || !matched || !reviewed || !saved || busy || !canSend) return;
     submitLock.current = true;
     setSubmitting(true);
     const version = generation.current;
@@ -330,6 +367,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
           result,
           kpi,
           confirm: true,
+          ...(sendAllowPending ? { allowPendingVisit: true } : {}),
           verification: verificationProof || {
             method: VERIFICATION_METHODS.SMARTCARD_LOCAL,
             sawPhysicalCard: true,
@@ -546,8 +584,31 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
     setVerifyMode(nextMode);
   };
 
+  // For FOBT 1-click mode: once LAN creates VN, automatically submit close-rights request
+  useEffect(() => {
+    if (
+      autoCloseOnVn &&
+      kpi === 'FOBT' &&
+      matched &&
+      reviewed &&
+      saved &&
+      !busy &&
+      !intent &&
+      !requested &&
+      !submitLock.current &&
+      readiness?.canRequest === true
+    ) {
+      requestClose();
+    }
+  });
+
   const intentMeta = intent
-    ? INTENT_STATE_LABELS[intent.state] || { badge: 'text-bg-secondary', text: intent.state }
+    ? intent.awaitingVn && !intent.vn
+      ? {
+          badge: 'text-bg-primary',
+          text: 'ปิดสิทธิ์ล่วงหน้าแล้ว — รอตัวเชื่อม LAN ออก VN และปิดสิทธิ์อัตโนมัติ (~10–20 วิ)',
+        }
+      : INTENT_STATE_LABELS[intent.state] || { badge: 'text-bg-secondary', text: intent.state }
     : null;
   const isHep = kpi === 'HEP';
   const isThaiMed = kpi === 'THAI_MED';
@@ -583,6 +644,8 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
             <span className={`badge ${intentMeta.badge}`}>{intentMeta.text}</span>
           ) : readiness?.canRequest ? (
             <span className="badge text-bg-success">พร้อมส่งเข้าคิวปิดสิทธิ์ (VN: {detail?.vn})</span>
+          ) : readiness?.canPreQueue ? (
+            <span className="badge text-bg-primary">พร้อมกดปิดสิทธิ์ล่วงหน้า (ไม่ต้องรอ VN)</span>
           ) : (
             <span className="badge text-bg-warning">รอเตรียม Visit / ตรวจความพร้อม</span>
           )}
@@ -599,7 +662,13 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
               สถานะคิวปิดสิทธิ์: {intentMeta.text}
             </div>
             <div>
-              VN: <strong>{intent.vn}</strong>
+              {intent.vn ? (
+                <>
+                  VN: <strong>{intent.vn}</strong>
+                </>
+              ) : (
+                <strong>รอตัวเชื่อม LAN สร้าง VN ใน HOSxP</strong>
+              )}
               {intent.totalAmount > 0 && <span> • ยอด {Number(intent.totalAmount).toFixed(2)} บ.</span>}
               {intent.id && (
                 <>
@@ -842,7 +911,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
                   <span className="spinner-border spinner-border-sm me-2" />
                   {autoPoll.reason === 'intent'
                     ? `กำลังติดตามผลปิดสิทธิ์ / Authen Code อัตโนมัติ (รอบที่ ${autoPollRound + 1}/${MAX_AUTO_POLL_ROUNDS})`
-                    : `กำลังรอเลข VN จาก HOSxP อัตโนมัติ (รอบที่ ${autoPollRound + 1}/${MAX_AUTO_POLL_ROUNDS} • ตรวจทุก 5 วิ)`}
+                    : `กำลังรอเลข VN จาก HOSxP อัตโนมัติ (รอบที่ ${autoPollRound + 1}/${MAX_AUTO_POLL_ROUNDS} • ตรวจทุก 3 วิ)`}
                 </>
               ) : (
                 <span>หยุดรออัตโนมัติแล้ว ({autoPollRound}/{MAX_AUTO_POLL_ROUNDS} รอบ)</span>
@@ -1230,9 +1299,9 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
 
         <button
           type="button"
-          className="btn btn-primary w-100"
+          className={`btn w-100 ${readiness?.canPreQueue && !readiness?.canRequest ? 'btn-success fw-bold' : 'btn-primary'}`}
           style={{ minHeight: 44 }}
-          onClick={requestClose}
+          onClick={() => requestClose()}
           disabled={
             submitting ||
             requested ||
@@ -1241,7 +1310,7 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
             !reviewed ||
             !saved ||
             busy ||
-            readiness?.canRequest !== true
+            (readiness?.canRequest !== true && readiness?.canPreQueue !== true)
           }
           aria-describedby="close-rights-disabled-reason"
         >
@@ -1249,11 +1318,17 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
             ? 'กำลังรับคำยืนยัน…'
             : intent || requested
             ? `✓ ส่งเข้าคิวปิดสิทธิ์ ${kpiShortLabel} แล้ว`
+            : readiness?.canPreQueue && !readiness?.canRequest
+            ? `⚡ 3. ยืนยันปิดสิทธิ์ล่วงหน้า ${kpiShortLabel} (ปิดทันทีที่ได้ VN)`
             : `3. ยืนยันเข้าคิวปิดสิทธิ์ ${kpiShortLabel}`}
         </button>
         <p id="close-rights-disabled-reason" className="small text-muted mt-2 mb-0">
           {intent
-            ? `รายการนี้อยู่ในระบบปิดสิทธิ์แล้ว (VN: ${intent.vn})`
+            ? intent.vn
+              ? `รายการนี้อยู่ในระบบปิดสิทธิ์แล้ว (VN: ${intent.vn})`
+              : 'ส่งคำสั่งปิดสิทธิ์ล่วงหน้าแล้ว — ตัวเชื่อม LAN จะออก VN และปิดสิทธิ์อัตโนมัติในรอบเดียว'
+            : readiness?.canPreQueue && !readiness?.canRequest
+            ? 'ไม่ต้องรอเลข VN — กดยืนยันล่วงหน้าได้ทันที ตัวเชื่อม LAN จะออก VN แล้วปิดสิทธิ์ สปสช. ต่อให้ในรอบเดียวกัน'
             : readiness?.canRequest
             ? 'พร้อมส่งเข้าคิวปิดสิทธิ์ — กรุณายืนยันตัวตนและติ๊กยืนยันด้านบนเพื่อกดปุ่มที่ 3'
             : 'เมื่อบันทึกผลของวันนี้ อนุมัติผล และตัวเชื่อม LAN สร้าง VN ใน HOSxP แล้ว ปุ่มยืนยันปิดสิทธิ์จะเปิดให้กดทันที'}

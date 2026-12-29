@@ -21,7 +21,7 @@ async function processJobs({jobs,done,state,limit,importJob,now,save}){
  }
  return report;
 }
-async function run(config,optionsFile){
+async function run(config,optionsFile,{housekeeping=true}={}){
  const {createClient}=require('@supabase/supabase-js'),mysql=require('mysql2/promise');
  const {requireServiceKey}=require('./lan-service-key.cjs');
  const {refresh}=require('./refresh-hosxp-review.cjs'),{main}=require('./hosxp-fit-import.cjs');
@@ -34,9 +34,14 @@ async function run(config,optionsFile){
   if(Number(lock.acquired)!==1)return {skipped:'CYCLE_ALREADY_RUNNING'};
   const source=createClient(config.SUPABASE_URL,config.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
   async function read(q){const {data,error}=await q;if(error)throw Error('AUTO_SOURCE_READ_FAILED');return data;}
-  const batches=await read(source.from('hosxp_review_batches').select('captured_at').not('completed_at','is',null).order('captured_at',{ascending:false}).limit(1));
-  if(!batches[0]||Date.now()-Date.parse(batches[0].captured_at)>3600000)await refresh(config);
-  let identityResult;try{identityResult=await require('./person-identity.cjs').reconcile({source,db});}catch{/* retry next cycle; affected imports are gated below */}
+  if(housekeeping){
+   const batches=await read(source.from('hosxp_review_batches').select('captured_at').not('completed_at','is',null).order('captured_at',{ascending:false}).limit(1));
+   if(!batches[0]||Date.now()-Date.parse(batches[0].captured_at)>3600000)await refresh(config);
+  }
+  let identityResult;
+  if(housekeeping){
+   try{identityResult=await require('./person-identity.cjs').reconcile({source,db});}catch{/* retry next cycle; affected imports are gated below */}
+  }
   const identityPending=await source.from('person_identity_jobs').select('source_id,target_id').eq('state','pending');
   if(identityPending.error && identityPending.error.code!=='PGRST205' && identityPending.error.code!=='42P01')throw Error('IDENTITY_QUEUE_UNAVAILABLE');
   const held=new Set((identityPending.data||[]).flatMap(j=>[j.source_id,j.target_id]));
@@ -67,14 +72,18 @@ async function run(config,optionsFile){
   // Process pending NHSO close-rights intents and write confirmed authen_code back to HOSxP.
   try{Object.assign(report,await require('./nhso-close-live-loader.cjs').reconcile({source,db,config,closeLimit:Math.min(10,Math.max(1,Number(opt.closeLimit)||10))}));}
   catch{report.close_rights_error=true;}
-  // Previously imported visits may acquire Authen/finance references later in HOSxP.
-  // Refresh evidence without modifying clinical or financial records.
-  try{Object.assign(report,await require('./hosxp-fit-finance-status.cjs').reconcile({source,db}));}
-  catch{report.finance_status_error=true;}
-  try{Object.assign(report,await require('./hosxp-authen-report.cjs').reconcile({source,db}));}
-  catch{report.authen_report_error=true;}
-  try{Object.assign(report,await require('./hosxp-authen-write.cjs').reconcile({source,db,config}));}
-  catch{report.authen_write_error=true;}
+  if(housekeeping){
+   // Previously imported visits may acquire Authen/finance references later in HOSxP.
+   // Refresh evidence without modifying clinical or financial records.
+   try{Object.assign(report,await require('./hosxp-fit-finance-status.cjs').reconcile({source,db}));}
+   catch{report.finance_status_error=true;}
+   try{Object.assign(report,await require('./hosxp-authen-report.cjs').reconcile({source,db}));}
+   catch{report.authen_report_error=true;}
+   try{Object.assign(report,await require('./hosxp-authen-write.cjs').reconcile({source,db,config}));}
+   catch{report.authen_write_error=true;}
+  }else{
+   report.fast_pass=true;
+  }
   if(opt.screening2570Enabled!==false){
    try{await db.query('SELECT 1');Object.assign(report,await require('./hosxp-screening2570-auto.cjs').reconcile({source,config,held,limit:Math.min(10,Math.max(1,Number(opt.screening2570Limit)||5))}));}
    catch{report.s2570_error=true;}

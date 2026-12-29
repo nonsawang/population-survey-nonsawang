@@ -171,6 +171,7 @@ export async function POST(request) {
   const verification = verificationCheck.verification;
 
   const kpi = typeof body?.kpi === 'string' && body.kpi.trim() ? body.kpi.trim() : 'FOBT';
+  const allowPendingVisit = body?.allowPendingVisit === true;
 
   if (kpi !== 'HEP' && kpi !== 'THAI_MED' && process.env.NHSO_AGENT_QUEUE_ENABLED === 'true') {
     return authResponse({ error: 'กรุณาอ่านบัตรและยืนยันผ่านเส้นทาง Agent' }, 409);
@@ -236,19 +237,26 @@ export async function POST(request) {
           409
         );
       }
-      const vn = String(snap.item.syncInfo.hosxpVn || '').trim();
-      if (!snap.isImported || !vn) {
+      const rawVn = String(snap.item.syncInfo.hosxpVn || '').trim();
+      const awaitingVn = Boolean(!snap.isImported || !rawVn);
+      if (awaitingVn && !allowPendingVisit) {
         return authResponse(
           { error: ERROR_MESSAGES.HEP_VISIT_REQUIRED, code: 'HEP_VISIT_REQUIRED' },
           409
         );
       }
+      const vn = awaitingVn ? '' : rawVn;
 
-      if (snap.intent && snap.intent.vn === vn && snap.intent.id) {
+      if (
+        snap.intent &&
+        snap.intent.id &&
+        ((vn && snap.intent.vn === vn) || (awaitingVn && snap.intent.awaitingVn))
+      ) {
         return authResponse(
           {
             id: snap.intent.id,
             state: snap.intent.state,
+            awaitingVn: Boolean(snap.intent.awaitingVn),
             sent: false,
             message: 'รายการนี้อยู่ในระบบปิดสิทธิ์ HBV/HCV แล้ว',
           },
@@ -262,6 +270,7 @@ export async function POST(request) {
         intentId,
         personId,
         vn,
+        awaitingVn,
         screenDate: snap.item.screenDate,
         cardCid,
         hbvResult: snap.item.hbvResult,
@@ -313,10 +322,12 @@ export async function POST(request) {
         {
           id: intentId,
           state: 'pending',
+          awaitingVn,
           sent: false,
           verificationMethod: verification.method,
-          message:
-            'รับคำสั่งเข้าคิวปิดสิทธิ์ HBV/HCV เรียบร้อยแล้ว ตัวเชื่อม LAN จะตรวจสอบ Visit และส่งปิดสิทธิ์ไปยัง สปสช.',
+          message: awaitingVn
+            ? 'รับคำสั่งปิดสิทธิ์ล่วงหน้าแล้ว — ตัวเชื่อม LAN จะออก VN และปิดสิทธิ์ สปสช. ให้อัตโนมัติในรอบเดียว (~10–20 วินาที)'
+            : 'รับคำสั่งเข้าคิวปิดสิทธิ์ HBV/HCV เรียบร้อยแล้ว ตัวเชื่อม LAN จะตรวจสอบ Visit และส่งปิดสิทธิ์ไปยัง สปสช.',
         },
         202
       );
@@ -378,19 +389,26 @@ export async function POST(request) {
           409
         );
       }
-      const vn = String(snap.hosxpVn || '').trim();
-      if (!snap.isImported || !vn) {
+      const rawVn = String(snap.hosxpVn || '').trim();
+      const awaitingVn = Boolean(!snap.isImported || !rawVn);
+      if (awaitingVn && !allowPendingVisit) {
         return authResponse(
           { error: ERROR_MESSAGES.THAI_MED_VISIT_REQUIRED, code: 'THAI_MED_VISIT_REQUIRED' },
           409
         );
       }
+      const vn = awaitingVn ? '' : rawVn;
 
-      if (snap.intent && snap.intent.vn === vn && snap.intent.id) {
+      if (
+        snap.intent &&
+        snap.intent.id &&
+        ((vn && snap.intent.vn === vn) || (awaitingVn && snap.intent.awaitingVn))
+      ) {
         return authResponse(
           {
             id: snap.intent.id,
             state: snap.intent.state,
+            awaitingVn: Boolean(snap.intent.awaitingVn),
             sent: false,
             message: 'รายการนี้อยู่ในระบบปิดสิทธิ์แพทย์แผนไทยแล้ว',
           },
@@ -405,6 +423,7 @@ export async function POST(request) {
         intentId,
         personId,
         vn,
+        awaitingVn,
         screenDate: snap.record.screenDate,
         cardCidHash,
         maskedCid: snap.person.maskedCid,
@@ -456,10 +475,12 @@ export async function POST(request) {
         {
           id: intentId,
           state: 'pending',
+          awaitingVn,
           sent: false,
           verificationMethod: verification.method,
-          message:
-            'รับคำสั่งเข้าคิวปิดสิทธิ์แพทย์แผนไทยเรียบร้อยแล้ว ตัวเชื่อม LAN จะตรวจสอบ Visit และส่งปิดสิทธิ์ไปยัง สปสช.',
+          message: awaitingVn
+            ? 'รับคำสั่งปิดสิทธิ์ล่วงหน้าแล้ว — ตัวเชื่อม LAN จะออก VN และปิดสิทธิ์ สปสช. ให้อัตโนมัติในรอบเดียว (~10–20 วินาที)'
+            : 'รับคำสั่งเข้าคิวปิดสิทธิ์แพทย์แผนไทยเรียบร้อยแล้ว ตัวเชื่อม LAN จะตรวจสอบ Visit และส่งปิดสิทธิ์ไปยัง สปสช.',
         },
         202
       );

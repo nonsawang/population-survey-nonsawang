@@ -52,6 +52,11 @@ export default function ScreeningPage() {
   const [readingCard,setReadingCard]=useState(false);
   const [cardMessage,setCardMessage]=useState('');
   const [cardSource,setCardSource]=useState(()=>getSavedCardSource()||{mode:'local',stationId:'',stationLabel:'',autoListen:false});
+  const [verifiedCard, setVerifiedCard] = useState(null);
+  const [childProof, setChildProof] = useState(null);
+  const [closeRefreshKey, setCloseRefreshKey] = useState(0);
+  const [autoCloseFobt, setAutoCloseFobt] = useState(false);
+  const closeBoxRef = useRef(null);
   const cardRequest=useRef(0), cardBusy=useRef(false);
   useEffect(()=>()=>{cardRequest.current++;},[]);
   const [searchTerm, setSearchTerm] = useState('');
@@ -258,17 +263,23 @@ export default function ScreeningPage() {
         screenDate !==
           (selected.screenDate && selected.screenDate !== '-' ? selected.screenDate : screeningToday()));
   const canLeave=()=>!dirty||window.confirm('มีผลที่ยังไม่ได้บันทึก ต้องการออกจากรายการนี้หรือไม่?');
-  useEffect(()=>{if(selected)formRef.current?.scrollIntoView({behavior:'smooth',block:'start'});},[selected?.personId]);
-  const applyReadCardResult = (card, sourceLabel = '') => {
+  useEffect(()=>{if(selected){formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}); setAutoCloseFobt(false); setChildProof(null); setVerifiedCard((prev)=>{const pCid=String(selected?.cid||'').replace(/\D/g,''); return prev?.cid&&pCid&&prev.cid===pCid?prev:null;});}},[selected?.personId]);
+  const applyReadCardResult = (card, sourceLabel = '', proofMeta = null) => {
     if (!validateCID(card?.cid).valid) {
       setCardMessage('เลขบัตรไม่ผ่านการตรวจสอบ กรุณาลองอ่านใหม่');
       return;
     }
+    const cleanCid = String(card.cid || '').replace(/\D/g, '');
+    setVerifiedCard({
+      cid: cleanCid,
+      viaText: sourceLabel || 'อ่านบัตรตอนค้นหา',
+      proof: proofMeta || { method: 'smartcard_local', sawPhysicalCard: true },
+    });
     setSelected(null);setSaveMessage('');setSaveOk(false);
     if (user?.role === 'vhv' || currentKPI === 'ANNUAL2570') {
-      setAnnualQuery(card.cid);
+      setAnnualQuery(cleanCid);
       setAnnualCriteria({
-        q: card.cid,
+        q: cleanCid,
         moo: annualMoo,
         filter: annualFilter,
         ageGroup: annualAgeGroup,
@@ -277,13 +288,22 @@ export default function ScreeningPage() {
       setAnnualSearched(true);
       setAnnualRefresh(n=>n+1);
     } else {
-      setSearchMode('cid');setSearchTerm(card.cid);setAppliedTerm(card.cid);setPage(1);setRetry(n=>n+1);
+      setSearchMode('cid');setSearchTerm(cleanCid);setAppliedTerm(cleanCid);setPage(1);setRetry(n=>n+1);
     }
     setCardMessage(`อ่านบัตรแล้ว${sourceLabel ? ` (${sourceLabel})` : ''} — ค้นหารายชื่อในฐานข้อมูล กรุณาตรวจรายชื่อก่อนบันทึกผล`);
   };
   const handleAutoCard = (card, meta) => {
     if (cardBusy.current || saving || !currentKPI || !canLeave()) return;
-    applyReadCardResult(card, `จุดอ่านกลาง: ${meta?.stationLabel || cardSource.stationLabel || 'Auto-listen'}`);
+    applyReadCardResult(
+      card,
+      `จุดอ่านกลาง: ${meta?.stationLabel || cardSource.stationLabel || 'Auto-listen'}`,
+      {
+        method: 'smartcard_remote',
+        stationId: meta?.stationId || cardSource.stationId || '',
+        stationLabel: meta?.stationLabel || cardSource.stationLabel || '',
+        sawPhysicalCard: true,
+      }
+    );
   };
   const handleReadCard=async()=>{
     if(cardBusy.current||saving||!currentKPI||!canLeave())return;
@@ -294,7 +314,17 @@ export default function ScreeningPage() {
     try{
       const card=await readCardWithSource(cardSource);
       if(token!==cardRequest.current)return;
-      applyReadCardResult(card, usingRemote ? `จุดอ่านกลาง: ${cardSource.stationLabel || cardSource.stationId}` : 'E-Form Agent เครื่องนี้');
+      const stationLabel = cardSource.stationLabel || cardSource.stationId || '';
+      applyReadCardResult(
+        card,
+        usingRemote ? `จุดอ่านกลาง: ${stationLabel}` : 'E-Form Agent เครื่องนี้',
+        {
+          method: usingRemote ? 'smartcard_remote' : 'smartcard_local',
+          stationId: usingRemote ? cardSource.stationId : '',
+          stationLabel: usingRemote ? stationLabel : '',
+          sawPhysicalCard: true,
+        }
+      );
     }catch(error){if(token===cardRequest.current)setCardMessage(error instanceof SyntaxError?'ข้อมูลบัตรไม่สมบูรณ์ กรุณาลองใหม่':error.message);}
     finally{cardBusy.current=false;setReadingCard(false);}
   };
@@ -390,6 +420,140 @@ export default function ScreeningPage() {
     } catch(e) { setSaveMessage(e.message || 'บันทึกไม่สำเร็จ ข้อมูลที่กรอกยังอยู่ กรุณาลองใหม่'); }
     finally { saveLock.current=false; setSaving(false); }
   };
+  const handleSaveApproveAndClose = async () => {
+    if (user?.role === 'vhv' || !selected || !['HEP', 'FOBT'].includes(currentKPI)) return;
+    if (saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true);
+    setSaveMessage('');
+    setSaveOk(false);
+    try {
+      const targetCid = String(selected?.cid || '').replace(/\D/g, '');
+      const activeProof =
+        childProof ||
+        (verifiedCard?.cid && targetCid && verifiedCard.cid === targetCid
+          ? verifiedCard.proof
+          : null);
+
+      if (currentKPI === 'HEP') {
+        const res = await fetch('/api/hep-screening', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'save_detail',
+            personId: selected.personId,
+            hbvResult: hepHbv,
+            hcvResult: hepHcv,
+            screenDate,
+            servicePlaceTypeId: hepPlace,
+            allowAnnualRepeat: hepAllowAnnualRepeat,
+          }),
+        });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j?.ok) throw new Error(j?.error || 'บันทึกผลคัดกรอง HBV/HCV ไม่สำเร็จ');
+        setResult(j.combinedResult);
+        setHepLoaded({
+          hbv: j.hbvResult,
+          hcv: j.hcvResult,
+          place: j.servicePlaceTypeId,
+          allowAnnualRepeat: Boolean(j.allowAnnualRepeat),
+          sourceLabel: 'หน้าคัดกรอง HBV/HCV',
+        });
+        setSelected((p) => ({
+          ...p,
+          status: j.combinedResult,
+          screenDate: j.screenDate,
+          hasResult: true,
+        }));
+        setRetry((n) => n + 1);
+
+        const appRes = await fetch('/api/hep-screening', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'approve_for_lan', personId: selected.personId }),
+        });
+        const appJson = await appRes.json().catch(() => ({}));
+        if (!appRes.ok || !appJson?.ok) throw new Error(appJson?.error || 'อนุมัติส่ง LAN ไม่สำเร็จ');
+
+        setSaveOk(true);
+        if (!activeProof || !/^\d{13}$/.test(targetCid)) {
+          setCloseRefreshKey((n) => n + 1);
+          setSaveMessage('✅ บันทึกและอนุมัติ HBV/HCV ส่ง LAN แล้ว — กรุณายืนยันตัวตนด้านล่างเพื่อกดปิดสิทธิ์ล่วงหน้า');
+          closeBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+        const closeRes = await fetch('/api/close-rights/request', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kpi: 'HEP',
+            personId: selected.personId,
+            cardCid: targetCid,
+            confirm: true,
+            allowPendingVisit: true,
+            verification: activeProof,
+          }),
+        });
+        const closeJson = await closeRes.json().catch(() => ({}));
+        setCloseRefreshKey((n) => n + 1);
+        if (!closeRes.ok) {
+          setSaveMessage(`✅ บันทึกและอนุมัติส่ง LAN แล้ว แต่ส่งคิวปิดสิทธิ์ไม่สำเร็จ: ${closeJson?.error || 'กรุณากดยืนยันด้านล่าง'}`);
+          closeBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          return;
+        }
+        setSaveMessage('✅ บันทึก + อนุมัติ + ส่งคิวปิดสิทธิ์ HBV/HCV ในครั้งเดียวแล้ว! ตัวเชื่อม LAN จะออก VN และปิดสิทธิ์อัตโนมัติ (~10–20 วินาที)');
+        return;
+      }
+
+      // FOBT flow: save -> approve -> prepare -> arm autoCloseOnVn
+      const row = await saveRef.current({ personId: selected.personId, type: currentKPI, result, date: screenDate });
+      if (!row) return;
+      setSelected((p) => ({ ...p, status: result, screenDate, hasResult: true }));
+      setRetry((n) => n + 1);
+
+      const readyRes = await fetch('/api/close-rights/readiness', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ personId: selected.personId, kpi: 'FOBT' }),
+      });
+      const readyJson = await readyRes.json().catch(() => ({}));
+      const det = readyJson?.statusDetail;
+      if (det?.historyId) {
+        if (!det.isApproved) {
+          const { error: appErr } = await supabase.rpc('screening_review_approve', { p_history: det.historyId });
+          if (appErr) throw new Error(appErr.message || 'อนุมัติผลคัดกรองไม่สำเร็จ');
+        }
+        if (!det.isPrepared) {
+          const labResult = det.labResult || (result === 'ปกติ' ? 'Negative' : 'Positive');
+          const { error: prepErr } = await supabase.rpc('hosxp_fit_prepare', {
+            p_history: det.historyId,
+            p_confirmed_result: labResult,
+          });
+          if (prepErr) throw new Error(prepErr.message || 'เตรียมรายการส่ง HOSxP ไม่สำเร็จ');
+        }
+      }
+      setSaveOk(true);
+      setCloseRefreshKey((n) => n + 1);
+      if (activeProof && /^\d{13}$/.test(targetCid)) {
+        setAutoCloseFobt(true);
+        setSaveMessage('✅ บันทึก + อนุมัติ + เตรียมส่ง HOSxP แล้ว! ระบบจะรอเลข VN (~12 วิ) และยิงปิดสิทธิ์ให้อัตโนมัติ');
+      } else {
+        setSaveMessage('✅ บันทึก + อนุมัติ + เตรียมส่ง HOSxP แล้ว — กรุณายืนยันตัวตนด้านล่างเพื่อปิดสิทธิ์');
+        closeBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    } catch (e) {
+      setSaveMessage(e.message || 'ดำเนินการไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
+  };
+
   if (loading || !user) return <div className="text-center py-5"><span className="spinner-border text-primary"/></div>;
   const isVhv = user.role === 'vhv';
 
@@ -1161,18 +1325,45 @@ export default function ScreeningPage() {
                       <button type="button" className="btn btn-outline-primary fw-bold rounded-pill" disabled={saving} onClick={() => setAnnualModalPerson(selected)}>
                         🩺 เปิดแบบฟอร์มคัดกรองสุขภาพประจำปี 2570 (22 หมวด) ของคนนี้
                       </button>
-                      <div className="d-flex gap-2 ms-auto">
+                      <div className="d-flex flex-wrap gap-2 ms-auto">
                         <button className="btn btn-secondary rounded-pill" disabled={saving} onClick={() => {if(canLeave())setSelected(null);}}><i className="fa-solid fa-arrow-left me-1"/> {saveOk?'ค้นหาคนถัดไป':'กลับรายชื่อ'}</button>
-                        <button className="btn btn-success btn-lg rounded-pill px-4" onClick={handleSave} disabled={saving||(currentKPI==='HEP'?((!hepHbv && !hepHcv)||!screenDate||(saveOk&&!dirty)):(!result||!screenDate||(saveOk&&!dirty)))}>
+                        <button className="btn btn-outline-success btn-lg rounded-pill px-3" onClick={handleSave} disabled={saving||(currentKPI==='HEP'?((!hepHbv && !hepHcv)||!screenDate||(saveOk&&!dirty)):(!result||!screenDate||(saveOk&&!dirty)))}>
                           {saving ? <><span className="spinner-border spinner-border-sm me-1"/>บันทึก...</> : <><i className="fa-solid fa-save me-1"/> บันทึกผล</>}
                         </button>
+                        {['FOBT', 'HEP'].includes(currentKPI) && ['staff','admin'].includes(user.role) && screenDate === screeningToday() && (
+                          <button
+                            type="button"
+                            className="btn btn-success btn-lg rounded-pill px-4 fw-bold"
+                            onClick={handleSaveApproveAndClose}
+                            disabled={saving||(currentKPI==='HEP'?((!hepHbv && !hepHcv)||!screenDate):(!result||!screenDate))}
+                          >
+                            {saving ? 'กำลังดำเนินการ…' : '⚡ บันทึก+อนุมัติ+ปิดสิทธิ์'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
                 </div>
               )}
 
-              {selected && ['staff','admin'].includes(user.role) && <CloseRightsReview key={[selected.personId,currentKPI,screenDate,result,dirty,saving].join('|')} person={selected} kpi={currentKPI} serviceName={KPI_INFO[currentKPI].name} date={screenDate} result={result} saved={selected.hasResult && !dirty} busy={saving} />}
+              {selected && ['staff','admin'].includes(user.role) && (
+                <div ref={closeBoxRef}>
+                  <CloseRightsReview
+                    key={[selected.personId,currentKPI,screenDate,result,dirty,saving].join('|')}
+                    person={selected}
+                    kpi={currentKPI}
+                    serviceName={KPI_INFO[currentKPI].name}
+                    date={screenDate}
+                    result={result}
+                    saved={selected.hasResult && !dirty}
+                    busy={saving}
+                    preVerifiedCard={verifiedCard}
+                    refreshTrigger={closeRefreshKey}
+                    autoCloseOnVn={currentKPI === 'FOBT' && autoCloseFobt}
+                    onVerifiedProofChange={setChildProof}
+                  />
+                </div>
+              )}
               {selected && <ScreeningHistory key={selected.personId+currentKPI} personId={selected.personId} kpi={currentKPI} refresh={retry}/>}
               {/* Stats */}
               {stats && (

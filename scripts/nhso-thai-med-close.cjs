@@ -364,15 +364,27 @@ async function reconcile({
   if (intentErr) throw Error('THAI_MED_CLOSE_QUEUE_READ_FAILED');
 
   const latestByKey = new Map();
+  const terminalIntentIds = new Set();
+  const terminalPersonDates = new Set();
   for (const row of intentLogs || []) {
     const pid = String(row.target_id || '').trim();
     const parsed = parseJsonSafe(row.details);
-    if (!pid || !parsed?.vn) continue;
-    const key = `${pid}::${parsed.vn}`;
+    if (!pid || !parsed) continue;
+    const rowState = String(parsed.state || '').trim();
+    const rowDate = String(parsed.screenDate || '').trim().slice(0, 10);
+    if (['confirmed', 'written', 'reconcile', 'manual_hosxp'].includes(rowState)) {
+      if (parsed.intentId) terminalIntentIds.add(String(parsed.intentId));
+      if (rowDate) terminalPersonDates.add(`${pid}::${rowDate}`);
+    }
+    const isAwaiting = Boolean(!parsed.vn && parsed.awaitingVn === true && rowDate === today);
+    if (!parsed.vn && !isAwaiting) continue;
+    const key = isAwaiting ? `${pid}::AWAITING_VN::${rowDate}` : `${pid}::${parsed.vn}`;
     if (!latestByKey.has(key)) {
       latestByKey.set(key, {
         ...parsed,
         personId: pid,
+        screenDate: rowDate || parsed.screenDate,
+        awaitingVn: isAwaiting,
         updatedAt: parsed.updatedAt || row.created_at || null,
       });
     }
@@ -385,7 +397,12 @@ async function reconcile({
 
   const maxClose = Math.min(10, Math.max(1, Number(closeLimit) || 10));
   const pendingIntents = [...latestByKey.values()]
-    .filter((i) => i.state === 'pending' && i.screenDate === today)
+    .filter((i) => {
+      if (i.state !== 'pending' || i.screenDate !== today) return false;
+      if (i.intentId && terminalIntentIds.has(String(i.intentId))) return false;
+      if (i.awaitingVn && terminalPersonDates.has(`${i.personId}::${i.screenDate}`)) return false;
+      return true;
+    })
     .slice(0, maxClose);
 
   if (liveEnabled && pendingIntents.length > 0) {
@@ -404,10 +421,26 @@ async function reconcile({
 
     for (const intent of pendingIntents) {
       try {
+        let resolvedIntent = intent;
+        if (!intent.vn && intent.awaitingVn) {
+          const [ldg] = await db.execute(
+            'SELECT vn, total_price FROM survey_thai_med_import_ledger WHERE person_id=? AND screen_date=? ORDER BY imported_at DESC LIMIT 1',
+            [String(intent.personId).trim(), intent.screenDate]
+          );
+          if (!Array.isArray(ldg) || !ldg[0]?.vn) {
+            continue;
+          }
+          resolvedIntent = {
+            ...intent,
+            vn: String(ldg[0].vn),
+            awaitingVn: false,
+            expectedAmount: Number(Number(ldg[0].total_price).toFixed(2)),
+          };
+        }
         const res = await processThaiMedCloseIntent({
           client: source,
           db,
-          intent,
+          intent: resolvedIntent,
           config: {
             hcode,
             token,
@@ -426,28 +459,30 @@ async function reconcile({
         });
         if (res.status === 'confirmed') {
           await logThaiMedCloseState(source, {
-            ...intent,
+            ...resolvedIntent,
             state: 'confirmed',
+            awaitingVn: false,
             closureId: res.closureId || null,
-            seq: res.seq || intent.seq || null,
-            authenCode: res.authenCode || intent.authenCode || null,
+            seq: res.seq || resolvedIntent.seq || null,
+            authenCode: res.authenCode || resolvedIntent.authenCode || null,
             updatedAt: new Date(currentNow).toISOString(),
           });
-          latestByKey.set(`${intent.personId}::${intent.vn}`, {
-            ...intent,
+          latestByKey.set(`${resolvedIntent.personId}::${resolvedIntent.vn}`, {
+            ...resolvedIntent,
             state: 'confirmed',
             closureId: res.closureId || null,
           });
           summary.thai_med_close_sent += 1;
         } else if (res.status === 'outcome_unknown') {
           await logThaiMedCloseState(source, {
-            ...intent,
+            ...resolvedIntent,
             state: 'reconcile',
+            awaitingVn: false,
             closureId: res.closureId || null,
             updatedAt: new Date(currentNow).toISOString(),
           });
-          latestByKey.set(`${intent.personId}::${intent.vn}`, {
-            ...intent,
+          latestByKey.set(`${resolvedIntent.personId}::${resolvedIntent.vn}`, {
+            ...resolvedIntent,
             state: 'reconcile',
             closureId: res.closureId || null,
           });

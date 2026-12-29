@@ -75,6 +75,10 @@ export default function ThaiMedPage() {
   const [saveMessage, setSaveMessage] = useState('');
   const [saveError, setSaveError] = useState('');
   const [lastSavedRecord, setLastSavedRecord] = useState(null);
+  const [verifiedCard, setVerifiedCard] = useState(null);
+  const [childProof, setChildProof] = useState(null);
+  const [closeRefreshKey, setCloseRefreshKey] = useState(0);
+  const closeBoxRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -147,6 +151,11 @@ export default function ThaiMedPage() {
       setScreenDate(bangkokToday());
       setDraft(createDefaultThaiMedDraft({ providerId: preferredProviderId }));
       setLastSavedRecord(null);
+      setChildProof(null);
+      setVerifiedCard((prev) => {
+        const pCid = String(personRow?.cid || '').replace(/\D/g, '');
+        return prev?.cid && pCid && prev.cid === pCid ? prev : null;
+      });
 
       try {
         const res = await fetch(
@@ -218,14 +227,23 @@ export default function ThaiMedPage() {
   );
 
   const handleCardFound = useCallback(
-    async (card, viaLabel) => {
+    async (card, viaLabel, proofMeta = null) => {
       if (!validateCID(card?.cid).valid) {
         setCardMessage('เลขบัตรไม่ผ่านการตรวจสอบ กรุณาลองอ่านใหม่');
         return;
       }
-      setQuery(card.cid);
+      const cleanCid = String(card.cid || '').replace(/\D/g, '');
+      setVerifiedCard({
+        cid: cleanCid,
+        viaText: viaLabel,
+        proof: proofMeta || {
+          method: 'smartcard_local',
+          sawPhysicalCard: true,
+        },
+      });
+      setQuery(cleanCid);
       setPage(1);
-      const found = await runSearch({ q: card.cid, page: 1 });
+      const found = await runSearch({ q: cleanCid, page: 1 });
       if (found.length === 1) {
         setCardMessage(`อ่านบัตรสำเร็จ (${viaLabel}) — เปิดแบบฟอร์มของ ${found[0].name} แล้ว`);
         await openPerson(found[0]);
@@ -250,10 +268,14 @@ export default function ThaiMedPage() {
     );
     try {
       const card = await readCardWithSource(cardSource);
-      const via = usingRemote
-        ? `จุดอ่านกลาง: ${cardSource.stationLabel || cardSource.stationId}`
-        : 'E-Form Agent';
-      await handleCardFound(card, via);
+      const stationLabel = cardSource.stationLabel || cardSource.stationId || '';
+      const via = usingRemote ? `จุดอ่านกลาง: ${stationLabel}` : 'E-Form Agent';
+      await handleCardFound(card, via, {
+        method: usingRemote ? 'smartcard_remote' : 'smartcard_local',
+        stationId: usingRemote ? cardSource.stationId : '',
+        stationLabel: usingRemote ? stationLabel : '',
+        sawPhysicalCard: true,
+      });
     } catch (err) {
       setCardMessage(err?.message || 'อ่านบัตรไม่สำเร็จ');
     } finally {
@@ -374,6 +396,78 @@ export default function ThaiMedPage() {
     }
   };
 
+  const saveApproveAndClose = async () => {
+    if (!selected || saving) return;
+    setSaving(true);
+    setSaveMessage('');
+    setSaveError('');
+    try {
+      const saveRes = await fetch('/api/thai-med', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'save',
+          personId: selected.personId,
+          screenDate,
+          draft,
+          approveNow: true,
+        }),
+      });
+      const saveData = await saveRes.json().catch(() => ({}));
+      if (!saveRes.ok || !saveData?.ok) throw new Error(saveData?.error || 'บันทึกไม่สำเร็จ');
+      setLastSavedRecord(saveData.record);
+      setHistory((prev) => [saveData.record, ...prev.filter((h) => h.screenDate !== screenDate)]);
+      runSearch();
+
+      const targetCid = String(selected.cid || '').replace(/\D/g, '');
+      const activeProof =
+        childProof ||
+        (verifiedCard?.cid && targetCid && verifiedCard.cid === targetCid
+          ? verifiedCard.proof
+          : null);
+
+      if (!activeProof || !/^\d{13}$/.test(targetCid)) {
+        setCloseRefreshKey((n) => n + 1);
+        setSaveMessage(
+          '✅ บันทึกและอนุมัติส่ง LAN แล้ว — กรุณายืนยันตัวตนด้านล่างเพื่อกดปิดสิทธิ์ล่วงหน้า (ไม่ต้องรอเลข VN)'
+        );
+        closeBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+
+      const closeRes = await fetch('/api/close-rights/request', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kpi: 'THAI_MED',
+          personId: selected.personId,
+          cardCid: targetCid,
+          confirm: true,
+          allowPendingVisit: true,
+          verification: activeProof,
+        }),
+      });
+      const closeData = await closeRes.json().catch(() => ({}));
+      setCloseRefreshKey((n) => n + 1);
+      if (!closeRes.ok) {
+        setSaveMessage(
+          `✅ บันทึกและอนุมัติส่ง LAN แล้ว แต่ส่งคิวปิดสิทธิ์ไม่สำเร็จ: ${closeData?.error || 'กรุณากดยืนยันด้านล่าง'}`
+        );
+        closeBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      setSaveMessage(
+        '✅ บันทึก + อนุมัติ + ส่งคิวปิดสิทธิ์ในครั้งเดียวแล้ว! ตัวเชื่อม LAN จะออก VN และปิดสิทธิ์ สปสช. ให้อัตโนมัติภายใน ~10–20 วินาที (รับคนถัดไปได้เลย)'
+      );
+    } catch (err) {
+      setSaveError(err?.message || 'ดำเนินการไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handlePrint = () => {
     if (!selected) return;
     const html = buildThaiMedPrintHtml({
@@ -465,7 +559,12 @@ export default function ThaiMedPage() {
                   value={cardSource}
                   onChange={setCardSource}
                   onAutoCard={(card, meta) =>
-                    handleCardFound(card, `จุดอ่านกลาง: ${meta?.stationLabel || 'Auto-listen'}`)
+                    handleCardFound(card, `จุดอ่านกลาง: ${meta?.stationLabel || 'Auto-listen'}`, {
+                      method: 'smartcard_remote',
+                      stationId: meta?.stationId || cardSource.stationId || '',
+                      stationLabel: meta?.stationLabel || cardSource.stationLabel || '',
+                      sawPhysicalCard: true,
+                    })
                   }
                   disabled={readingCard}
                   compact
@@ -1127,15 +1226,20 @@ export default function ThaiMedPage() {
             {saveError && <div className="alert alert-danger fw-semibold mb-0" role="alert">{saveError}</div>}
 
             {screenDate === bangkokToday() && (
-              <CloseRightsReview
-                person={selected}
-                kpi="THAI_MED"
-                serviceName="บริการแพทย์แผนไทย"
-                date={screenDate}
-                result={summary.serviceText}
-                saved={Boolean(lastSavedRecord && lastSavedRecord.screenDate === screenDate)}
-                busy={saving}
-              />
+              <div ref={closeBoxRef}>
+                <CloseRightsReview
+                  person={selected}
+                  kpi="THAI_MED"
+                  serviceName="บริการแพทย์แผนไทย"
+                  date={screenDate}
+                  result={summary.serviceText}
+                  saved={Boolean(lastSavedRecord && lastSavedRecord.screenDate === screenDate)}
+                  busy={saving}
+                  preVerifiedCard={verifiedCard}
+                  refreshTrigger={closeRefreshKey}
+                  onVerifiedProofChange={setChildProof}
+                />
+              </div>
             )}
 
             {history.length > 0 && (
@@ -1195,11 +1299,15 @@ export default function ThaiMedPage() {
                 <button
                   type="button"
                   className="btn btn-success fw-bold flex-fill px-2"
-                  style={{ minHeight: 44, borderRadius: 12, fontSize: '.86rem', whiteSpace: 'nowrap' }}
+                  style={{ minHeight: 44, borderRadius: 12, fontSize: '.84rem', whiteSpace: 'nowrap' }}
                   disabled={saving}
-                  onClick={() => saveService(true)}
+                  onClick={() => (screenDate === bangkokToday() ? saveApproveAndClose() : saveService(true))}
                 >
-                  🚀 บันทึก &amp; รอส่ง HOSxP
+                  {saving
+                    ? 'กำลังดำเนินการ…'
+                    : screenDate === bangkokToday()
+                    ? '⚡ บันทึก+อนุมัติ+ปิดสิทธิ์'
+                    : '🚀 บันทึก & รอส่ง HOSxP'}
                 </button>
                 <button
                   type="button"
