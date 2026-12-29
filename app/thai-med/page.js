@@ -17,6 +17,7 @@ import {
   resolveThaiMedOperation,
   suggestNextThaiMedAppointmentDate,
   THAI_MED_HERBAL_DRUGS,
+  THAI_MED_NED_REASONS,
   THAI_MED_OPERATIONS,
   THAI_MED_PLACES,
   THAI_MED_PROVIDERS,
@@ -201,7 +202,11 @@ export default function ThaiMedPage() {
                     .filter(Boolean)
                 : prev.operations,
               herbalDrugs: Array.isArray(todayRec.herbalDrugs)
-                ? todayRec.herbalDrugs.map((d) => ({ icode: d.icode, qty: d.qty }))
+                ? todayRec.herbalDrugs.map((d) => ({
+                    icode: d.icode,
+                    qty: d.qty,
+                    nedReason: d.nedReason || '',
+                  }))
                 : [],
               vitals: { ...prev.vitals, ...(todayRec.vitals || {}) },
               redFlags: { ...prev.redFlags, ...(todayRec.redFlags || {}) },
@@ -357,6 +362,15 @@ export default function ThaiMedPage() {
       ...prev,
       herbalDrugs: prev.herbalDrugs.map((d) =>
         d.icode === icode ? { ...d, qty: Math.max(1, Math.min(200, Number(d.qty || 1) + delta)) } : d
+      ),
+    }));
+  };
+
+  const updateHerbalNedReason = (icode, nedReason) => {
+    setDraft((prev) => ({
+      ...prev,
+      herbalDrugs: prev.herbalDrugs.map((d) =>
+        d.icode === icode ? { ...d, nedReason } : d
       ),
     }));
   };
@@ -1091,36 +1105,61 @@ export default function ThaiMedPage() {
 
                 {summary.herbalDrugs.length > 0 && (
                   <div className="border rounded-3 p-2 bg-light d-flex flex-column gap-2">
-                    {summary.herbalDrugs.map((drug) => (
-                      <div key={drug.icode} className="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
-                        <div>
-                          <div className="fw-bold text-dark">{drug.name}</div>
-                          <div className="text-muted" style={{ fontSize: '.72rem' }}>
-                            รหัส {drug.icode} • {drug.usageText}
+                    {summary.herbalDrugs.map((drug) => {
+                      const isDirectBilling = summary.operations.some((o) => o.icode === '3905558');
+                      const showNedHint = isDirectBilling && drug.nedClaimControl && !drug.nedReason;
+                      return (
+                        <div key={drug.icode} className="border-bottom pb-2 last-child-no-border">
+                          <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 small">
+                            <div>
+                              <div className="fw-bold text-dark">{drug.name}</div>
+                              <div className="text-muted" style={{ fontSize: '.72rem' }}>
+                                รหัส {drug.icode} • {drug.usageText}
+                              </div>
+                            </div>
+                            <div className="d-flex align-items-center gap-1">
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary px-2 py-0"
+                                onClick={() => adjustHerbalQty(drug.icode, -1)}
+                              >
+                                −
+                              </button>
+                              <span className="fw-bold px-2">{drug.qty} {drug.unit}</span>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-outline-secondary px-2 py-0"
+                                onClick={() => adjustHerbalQty(drug.icode, 1)}
+                              >
+                                +
+                              </button>
+                              <span className="fw-bold text-success ms-2" style={{ minWidth: 58, textAlign: 'right' }}>
+                                {drug.subtotal.toFixed(2)} บ.
+                              </span>
+                            </div>
+                          </div>
+                          <div className="d-flex flex-wrap align-items-center gap-2 mt-1">
+                            <select
+                              aria-label={`เหตุผลการใช้ยา DRUGREMARK สำหรับ ${drug.short}`}
+                              className={`form-select form-select-sm ${showNedHint ? 'border-warning' : ''}`}
+                              style={{ maxWidth: 340, fontSize: '.76rem' }}
+                              value={drug.nedReason || ''}
+                              onChange={(e) => updateHerbalNedReason(drug.icode, e.target.value)}
+                            >
+                              <option value="">DRUGREMARK: ไม่ระบุ (สิทธิ UC / ยาในบัญชี)</option>
+                              {THAI_MED_NED_REASONS.map((r) => (
+                                <option key={r.code} value={r.code}>{r.label}</option>
+                              ))}
+                            </select>
+                            {showNedHint && (
+                              <span className="small text-warning-emphasis fw-semibold" style={{ fontSize: '.72rem' }}>
+                                ⚠️ สิทธิเบิกตรง/อปท. แนะนำระบุ DRUGREMARK (เช่น EC/ED) เพื่อกัน Error E114 ตอนส่งเบิก
+                              </span>
+                            )}
                           </div>
                         </div>
-                        <div className="d-flex align-items-center gap-1">
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-secondary px-2 py-0"
-                            onClick={() => adjustHerbalQty(drug.icode, -1)}
-                          >
-                            −
-                          </button>
-                          <span className="fw-bold px-2">{drug.qty} {drug.unit}</span>
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-secondary px-2 py-0"
-                            onClick={() => adjustHerbalQty(drug.icode, 1)}
-                          >
-                            +
-                          </button>
-                          <span className="fw-bold text-success ms-2" style={{ minWidth: 58, textAlign: 'right' }}>
-                            {drug.subtotal.toFixed(2)} บ.
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

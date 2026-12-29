@@ -46,11 +46,25 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
     ...dflt,
     herbalDrugs: [
       { icode: '1660112', qty: 1 },
-      { icode: '1800515', qty: 20 },
+      { icode: '1800515', qty: 20, nedReason: 'ec' },
     ],
   });
   assert.equal(sWithHerbs.drugTotal, 115);
   assert.equal(sWithHerbs.grandTotal, 365);
+  assert.equal(tm.THAI_MED_NED_REASONS.length, 6);
+  assert.equal(tm.normalizeNedReason('ed'), 'ED');
+  assert.equal(tm.normalizeNedReason('ZZ'), '');
+  assert.equal(sWithHerbs.herbalDrugs[0].nedReason, '');
+  assert.equal(sWithHerbs.herbalDrugs[1].nedReason, 'EC');
+  const auditHerb = tm.buildThaiMedAuditDetails({
+    personId: '0020117',
+    cid: '1459900344108',
+    screenDate: '2026-12-29',
+    draft: dflt,
+    summary: sWithHerbs,
+    recordedBy: 'staff',
+  });
+  assert.equal(auditHerb.herbalDrugs[1].nedReason, 'EC');
 
   // 4. Promotion operation auto-adds U778 when thaiMed empty
   const sPromote = tm.computeThaiMedSummary({

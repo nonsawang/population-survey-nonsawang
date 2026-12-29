@@ -7,7 +7,7 @@ const babel = require('next/dist/compiled/babel/core');
 const root = path.resolve(__dirname, '..');
 const { resolveConfig } = require('../scripts/hosxp-thai-med-config.cjs');
 const { verify } = require('../scripts/hosxp-thai-med-preflight.cjs');
-const { writeThaiMedVisit } = require('../scripts/hosxp-thai-med-writer.cjs');
+const { writeThaiMedVisit, computeServiceStartTime } = require('../scripts/hosxp-thai-med-writer.cjs');
 const { writeEnabled } = require('../scripts/hosxp-thai-med-import.cjs');
 const { reconcile } = require('../scripts/hosxp-thai-med-auto.cjs');
 
@@ -46,6 +46,7 @@ function makeMockDb(initial = {}) {
     treatments: [],
     operations: [],
     opitemreces: [],
+    prescNeds: [],
     vnStats: [],
     ledger: [],
     snapshot: null,
@@ -65,6 +66,7 @@ function makeMockDb(initial = {}) {
         treatments: state.treatments,
         operations: state.operations,
         opitemreces: state.opitemreces,
+        prescNeds: state.prescNeds,
         vnStats: state.vnStats,
         ledger: state.ledger,
       })
@@ -109,6 +111,17 @@ function makeMockDb(initial = {}) {
       if (/^DELETE FROM health_med_queue WHERE/i.test(s)) {
         state.queues = state.queues.filter((r) => r.health_med_queue_id !== params[0]);
         return [{ affectedRows: 1 }];
+      }
+      if (/^DELETE FROM ovst_presc_ned WHERE/i.test(s)) {
+        state.prescNeds = state.prescNeds.filter((r) => r.vn !== params[0]);
+        return [{ affectedRows: 1 }];
+      }
+      if (/^SELECT serial_no FROM serial WHERE name='ovst_presc_ned_id' FOR UPDATE/i.test(s)) {
+        return [[]];
+      }
+      if (/^SELECT COALESCE\(MAX\(ovst_presc_ned_id\)/i.test(s)) {
+        const maxId = state.prescNeds.reduce((m, r) => Math.max(m, Number(r.ovst_presc_ned_id || 0)), 0);
+        return [[{ next_id: maxId + 1 }]];
       }
       if (/^DELETE FROM survey_thai_med_import_ledger WHERE/i.test(s)) {
         state.ledger = state.ledger.filter((r) => r.ledger_key !== params[0]);
@@ -159,6 +172,7 @@ function makeMockDb(initial = {}) {
           health_med_service_treatment: state.treatments,
           health_med_service_operation: state.operations,
           opitemrece: state.opitemreces,
+          ovst_presc_ned: state.prescNeds,
           vn_stat: state.vnStats,
           survey_thai_med_import_ledger: state.ledger,
         }[table];
@@ -244,9 +258,12 @@ async function runTests() {
     operations: [{ itemId: 63, typeId: 2, icode: '3903052', price: 250, minutes: 60 }],
     herbalDrugs: [
       { icode: '1660112', qty: 1 },
-      { icode: '1800515', qty: 20 },
+      { icode: '1800515', qty: 20, nedReason: 'EC' },
     ],
   };
+
+  assert.equal(computeServiceStartTime('13:00:00', 60), '12:00:00');
+  assert.equal(computeServiceStartTime('00:30:00', 60), '00:00:00');
 
   const res = await writeThaiMedVisit(db, {
     person,
@@ -259,6 +276,8 @@ async function runTests() {
   assert.equal(res.drugCount, 2);
   assert.equal(res.totalPrice, 365); // 250 + 40 + 75 (no 100 THB OPD fee)
   assert.equal(db.state.ovsts.length, 1);
+  assert.equal(db.state.ovsts[0].vsttime, '12:00:00');
+  assert.equal(db.state.services[0].service_time, '12:00:00');
   assert.equal(db.state.ovstSeqs.length, 1);
   assert.equal(db.state.visitPttypes.length, 1);
   assert.equal(db.state.visitPttypes[0].pttype, '82');
@@ -275,6 +294,13 @@ async function runTests() {
   assert.equal(db.state.operations.length, 1);
   assert.equal(db.state.opitemreces.length, 3); // op + 2 herbal drugs (no 3000909 OPD fee)
   assert.equal(db.state.opitemreces.some((o) => o.icode === '3000909'), false);
+  const opiHerbNed = db.state.opitemreces.find((o) => o.icode === '1800515');
+  assert.equal(db.state.prescNeds.length, 1);
+  assert.equal(db.state.prescNeds[0].icode, '1800515');
+  assert.equal(db.state.prescNeds[0].reason_ec, 'Y');
+  assert.equal(db.state.prescNeds[0].reason_ea, 'N');
+  assert.equal(db.state.prescNeds[0].reason_all, 'EC');
+  assert.equal(db.state.prescNeds[0].opi_guid, opiHerbNed.hos_guid);
   const opiLinked = db.state.opitemreces.find((o) => o.icode === '3903052');
   assert.equal(opiLinked.hos_guid, db.state.operations[0].opi_guid);
   const herbRow = db.state.opitemreces.find((o) => o.icode === '1660112');

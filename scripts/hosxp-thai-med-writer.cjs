@@ -32,6 +32,31 @@ function stamp(now = new Date()) {
   };
 }
 
+const VALID_NED_REASONS = new Set(['EA', 'EB', 'EC', 'ED', 'EE', 'EF']);
+
+function computeServiceStartTime(endTimeStr, maxMinutes) {
+  const m = String(endTimeStr || '').match(/^(\d{2}):(\d{2}):(\d{2})$/);
+  if (!m) return String(endTimeStr || '09:00:00');
+  const endSec = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  const mins = Math.max(0, Math.min(240, Math.round(Number(maxMinutes) || 0)));
+  const startSec = Math.max(0, endSec - mins * 60);
+  const hh = String(Math.floor(startSec / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((startSec % 3600) / 60)).padStart(2, '0');
+  const ss = String(startSec % 60).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+async function nextPrescNedId(db) {
+  const [rows] = await db.execute("SELECT serial_no FROM serial WHERE name='ovst_presc_ned_id' FOR UPDATE");
+  if (rows.length === 1 && Number.isSafeInteger(Number(rows[0].serial_no))) {
+    const n = Number(rows[0].serial_no) + 1;
+    await db.execute("UPDATE serial SET serial_no=? WHERE name='ovst_presc_ned_id'", [n]);
+    return n;
+  }
+  const [[maxRow]] = await db.execute('SELECT COALESCE(MAX(ovst_presc_ned_id), 0) + 1 AS next_id FROM ovst_presc_ned FOR UPDATE');
+  return Number(maxRow?.next_id || 1);
+}
+
 function vnFor(date, time) {
   return (
     String(Number(date.slice(0, 4)) + 543).slice(-2) +
@@ -79,7 +104,7 @@ function payloadHash({ personId, screenDate, record = {}, policyVersion }) {
     .map((o) => `${o.itemId}:${o.minutes || 0}:${o.icode || ''}:${o.price || 0}`)
     .sort();
   const drugs = (Array.isArray(record.herbalDrugs) ? record.herbalDrugs : [])
-    .map((d) => `${d.icode}:${d.qty || 1}`)
+    .map((d) => `${d.icode}:${d.qty || 1}:${String(d.nedReason || '').trim().toUpperCase()}`)
     .sort();
   return createHash('sha256')
     .update(
@@ -267,6 +292,7 @@ async function writeThaiMedAttempt(
         await db.execute('DELETE FROM health_med_queue WHERE health_med_queue_id=?', [
           old[0].health_med_queue_id,
         ]);
+        await db.execute('DELETE FROM ovst_presc_ned WHERE vn=?', [old[0].vn]);
         await db.execute('DELETE FROM survey_thai_med_import_ledger WHERE ledger_key=?', [
           ledgerKey,
         ]);
@@ -321,6 +347,12 @@ async function writeThaiMedAttempt(
     if (Number(vnExists.n) > 0) fail('VN_COLLISION_RETRY');
 
     const nowDatetime = `${screenDate} ${at.time}`;
+    const maxOpMinutes = (Array.isArray(record.operations) ? record.operations : []).reduce(
+      (max, o) => Math.max(max, Number(o?.minutes || 0)),
+      0
+    );
+    // Backdate service_time by operation duration on same-day visits so HOSxP's DATEOUT (DATEIN + minutes) is never in the future (prevents e-Claim P100).
+    const serviceTime = screenDate === at.date ? computeServiceStartTime(at.time, maxOpMinutes) : at.time;
     const seqNumber = await serial(db, 'ovst_seq_id');
     const inHospcodeService = record.inHospcodeService === 'Y' ? 'Y' : 'N';
     const v = record.vitals || {};
@@ -334,7 +366,7 @@ async function writeThaiMedAttempt(
       vn,
       hn: check.hn,
       vstdate: screenDate,
-      vsttime: at.time,
+      vsttime: serviceTime,
       hos_guid: guid(),
       doctor: cfg.mapping.doctor,
       hospmain: check.hosxpPerson?.pttype_hospmain || null,
@@ -379,7 +411,7 @@ async function writeThaiMedAttempt(
       vn,
       hn: check.hn,
       vstdate: screenDate,
-      vsttime: at.time,
+      vsttime: serviceTime,
       bps: optionalNum(v.bps),
       bpd: optionalNum(v.bpd),
       hr: optionalNum(v.pulse),
@@ -411,7 +443,7 @@ async function writeThaiMedAttempt(
         vn,
         hn: check.hn,
         vstdate: screenDate,
-        vsttime: at.time,
+        vsttime: serviceTime,
         diagtype: d.diagtype,
         icd10: d.icd10,
         doctor: cfg.mapping.doctor,
@@ -430,7 +462,7 @@ async function writeThaiMedAttempt(
       vn,
       health_med_service_type_id: 1,
       service_date: screenDate,
-      service_time: at.time,
+      service_time: serviceTime,
       health_med_doctor_id: cfg.mapping.healthMedDoctorId,
       health_med_treatment_type_id: 1,
       health_med_service_result_id: Number(record.resultId || 3),
@@ -442,7 +474,7 @@ async function writeThaiMedAttempt(
       hn: check.hn,
       vn,
       queue_date: screenDate,
-      queue_time: at.time,
+      queue_time: serviceTime,
       staff: cfg.mapping.staff,
       accept_queue: 'Y',
       service_text: String(record.serviceText || 'บริการแพทย์แผนไทย').slice(0, 200),
@@ -482,7 +514,7 @@ async function writeThaiMedAttempt(
           sum_price: opPrice,
           cost: 0,
           vstdate: screenDate,
-          vsttime: at.time,
+          vsttime: serviceTime,
           rxdate: screenDate,
           doctor: cfg.mapping.doctor,
           sub_type: '3',
@@ -527,9 +559,10 @@ async function writeThaiMedAttempt(
       const drugusage = String(master.drugusage || d.drugusage || '').trim() || null;
       itemNo += 1;
       drugTotal = Number((drugTotal + sumPrice).toFixed(2));
+      const drugOpiGuid = guid();
 
       await insert(db, 'opitemrece', {
-        hos_guid: guid(),
+        hos_guid: drugOpiGuid,
         vn,
         hn: check.hn,
         icode,
@@ -540,7 +573,7 @@ async function writeThaiMedAttempt(
         cost,
         print: 'Y',
         vstdate: screenDate,
-        vsttime: at.time,
+        vsttime: serviceTime,
         rxdate: screenDate,
         doctor: cfg.mapping.doctor,
         sub_type: '1',
@@ -551,6 +584,28 @@ async function writeThaiMedAttempt(
         item_no: itemNo,
         last_modified: nowDatetime,
       });
+
+      const nedReason = String(d.nedReason || '').trim().toUpperCase();
+      if (VALID_NED_REASONS.has(nedReason)) {
+        const nedId = await nextPrescNedId(db);
+        await insert(db, 'ovst_presc_ned', {
+          ovst_presc_ned_id: nedId,
+          vn,
+          doctor: cfg.mapping.doctor,
+          icode,
+          presc_reason: nedReason,
+          presc_datetime: nowDatetime,
+          hos_guid: guid(),
+          opi_guid: drugOpiGuid,
+          reason_ea: nedReason === 'EA' ? 'Y' : 'N',
+          reason_eb: nedReason === 'EB' ? 'Y' : 'N',
+          reason_ec: nedReason === 'EC' ? 'Y' : 'N',
+          reason_ed: nedReason === 'ED' ? 'Y' : 'N',
+          reason_ee: nedReason === 'EE' ? 'Y' : 'N',
+          reason_ef: nedReason === 'EF' ? 'Y' : 'N',
+          reason_all: nedReason,
+        });
+      }
     }
 
     const grandTotal = Number((operationTotal + drugTotal + opdFee).toFixed(2));
@@ -638,6 +693,7 @@ async function writeThaiMedVisit(db, params) {
 
 module.exports = {
   stamp,
+  computeServiceStartTime,
   vnFor,
   validCid,
   maskCid,
