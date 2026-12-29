@@ -13,6 +13,7 @@ import {
   buildMissingCidLeaderboard,
   getMissingCidReasonMeta,
 } from '@/lib/missing-cid-followup.mjs';
+import LineGroupSendModal from './LineGroupSendModal';
 
 const CATEGORIES = [
   {
@@ -117,6 +118,7 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  const [lineModal, setLineModal] = useState(null);
 
   const isStaff = user && ['admin', 'staff'].includes(user.role);
 
@@ -1191,9 +1193,24 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
                       type="button"
                       className="btn btn-sm btn-success rounded-pill px-3 fw-bold"
                       disabled={!filteredRows.length}
+                      onClick={() =>
+                        setLineModal({
+                          title: `ส่งแจ้งตามเลขบัตร (${filteredRows.length} คน) เข้ากลุ่ม LINE`,
+                          message: buildLineFollowupMessage({ rows: filteredRows, moo, vhv }),
+                          defaultMoo: moo || '',
+                          messageType: 'missing_cid',
+                        })
+                      }
+                    >
+                      🚀 ส่งเข้ากลุ่ม LINE ({filteredRows.length} คน)
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-success rounded-pill px-3 fw-bold bg-white"
+                      disabled={!filteredRows.length}
                       onClick={copyLineFollowup}
                     >
-                      💬 คัดลอกข้อความแจ้ง LINE ({filteredRows.length} คน)
+                      💬 คัดลอกแจ้ง LINE
                     </button>
                     <button
                       type="button"
@@ -1733,6 +1750,16 @@ export default function NewPeopleTracker({ user, onOpenHouse, refreshKey = 0 }) 
           />
           {deleteError && <div className="alert alert-danger py-2 small mt-2 mb-0">{deleteError}</div>}
         </ModalShell>
+      )}
+      {lineModal && (
+        <LineGroupSendModal
+          title={lineModal.title}
+          initialMessage={lineModal.message}
+          defaultMoo={lineModal.defaultMoo}
+          messageType={lineModal.messageType}
+          onClose={() => setLineModal(null)}
+          onSent={(msg) => setNotice(msg)}
+        />
       )}
     </section>
   );

@@ -9,6 +9,7 @@ import {
   buildSurveyLineVillageMessage,
   renderSurveyProgressPngDataUrl,
 } from '@/lib/survey-notify.mjs';
+import LineGroupSendModal from '@/components/LineGroupSendModal';
 
 const OWNER_PAGE_SIZE = 10;
 const number = value => value.toLocaleString('th-TH');
@@ -28,6 +29,7 @@ export default function StaffSurveyOverview({
   const [page, setPage] = useState(1);
   const [notice, setNotice] = useState('');
   const [noticeError, setNoticeError] = useState('');
+  const [lineModal, setLineModal] = useState(null);
 
   // Announcement editor state
   const [annOpen, setAnnOpen] = useState(false);
@@ -174,13 +176,29 @@ export default function StaffSurveyOverview({
             type="button"
             className="btn btn-sm btn-success rounded-pill px-3 fw-bold"
             onClick={() =>
+              setLineModal({
+                title: moo ? `ส่งสรุปหมู่ ${moo} เข้ากลุ่ม LINE` : 'ส่งสรุปงานสำรวจทุกหมู่เข้ากลุ่ม LINE',
+                message: moo
+                  ? buildSurveyLineVillageMessage({ staffSummary: summary, moo, announcement })
+                  : buildSurveyLineOverviewMessage({ staffSummary: summary, announcement }),
+                defaultMoo: moo || '',
+                messageType: moo ? 'survey_village' : 'survey_overview',
+              })
+            }
+          >
+            🚀 ส่งเข้ากลุ่ม LINE{moo ? ` (หมู่ ${moo})` : ''}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-success rounded-pill px-3 fw-bold bg-white"
+            onClick={() =>
               copyText(
                 buildSurveyLineOverviewMessage({ staffSummary: summary, announcement }),
                 'สรุปทุกหมู่ (LINE)'
               )
             }
           >
-            💬 คัดลอกสรุปทุกหมู่ (LINE)
+            💬 คัดลอกสรุปทุกหมู่
           </button>
           {moo && (
             <button
@@ -350,5 +368,15 @@ export default function StaffSurveyOverview({
         {totalPages > 1 && <div className="d-flex justify-content-between align-items-center gap-2"><button type="button" className="btn btn-sm btn-outline-secondary" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)}>อสม. ก่อนหน้า</button><span className="small" aria-live="polite">{currentPage} / {totalPages}</span><button type="button" className="btn btn-sm btn-outline-secondary" disabled={currentPage === totalPages} onClick={() => setPage(currentPage + 1)}>อสม. ถัดไป</button></div>}
       </>}
     </section>
+    {lineModal && (
+      <LineGroupSendModal
+        title={lineModal.title}
+        initialMessage={lineModal.message}
+        defaultMoo={lineModal.defaultMoo}
+        messageType={lineModal.messageType}
+        onClose={() => setLineModal(null)}
+        onSent={(msg) => setNotice(msg)}
+      />
+    )}
   </div>;
 }

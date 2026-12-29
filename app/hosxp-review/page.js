@@ -13,6 +13,7 @@ import TopBar from '@/components/TopBar';
 import PersonIdentity from '@/components/PersonIdentity';
 import AuthenReportImport from '@/components/AuthenReportImport';
 import NhsoApiSettingsCard from '@/components/NhsoApiSettingsCard';
+import LineOaSettingsCard from '@/components/LineOaSettingsCard';
 import NewPeopleTracker from '@/components/NewPeopleTracker';
 import NewPersonHosxpQueue from '@/components/NewPersonHosxpQueue';
 import Screening2570HosxpQueue from '@/components/Screening2570HosxpQueue';
@@ -80,6 +81,7 @@ const REVIEW_CATEGORIES = [
     defaultTab: 'nhso-api',
     tabs: [
       ['nhso-api', 'เชื่อมต่อ NHSO API'],
+      ['line-oa', 'เชื่อมต่อ LINE OA (ส่งเข้ากลุ่ม)'],
     ],
   },
 ];
@@ -97,7 +99,7 @@ export default function HosxpReviewPage() {
       setSection(
         ['screening-review', 'authen-report'].includes(hash)
           ? 'screening-review'
-          : ['house-gps', 'nhso-api', 'new-people', 'new-person-queue', 'screening-2570', 'hep-queue', 'fit-queue', 'referral-tracker', 'dental-queue', 'thai-med-queue'].includes(hash)
+          : ['house-gps', 'nhso-api', 'line-oa', 'new-people', 'new-person-queue', 'screening-2570', 'hep-queue', 'fit-queue', 'referral-tracker', 'dental-queue', 'thai-med-queue'].includes(hash)
           ? hash
           : 'population-review'
       );
@@ -302,6 +304,7 @@ export default function HosxpReviewPage() {
     {section==='dental-queue' && <DentalScreeningHosxpQueue key={identity+':dental'} user={user} onQueueMutated={loadOverview}/>}
     {section==='thai-med-queue' && <ThaiMedHosxpQueue key={identity+':thaimed'} user={user} onQueueMutated={loadOverview}/>}
     {section==='nhso-api' && <NhsoApiSettingsCard key={identity+':nhso-tab'}/>}
+    {section==='line-oa' && <LineOaSettingsCard key={identity+':line-oa'}/>}
     {section==='house-gps' && <HouseGpsReview key={identity}/>}
     {section==='population-review' && <><details id="identity-tools" className="card p-3 mb-4 workflow-section"><summary className="fw-bold">เครื่องมือจับคู่รหัสบุคคลและจัดการแถวซ้ำ</summary><div className="mt-3"><PersonIdentity key={identity+':identity'}/></div></details><h2 id="population-review" className="h4 mb-3">ตรวจข้อมูลบุคคลก่อนส่ง HOSxP</h2></>}</>}
     {!allowed ? <div className="alert alert-warning">หน้านี้สำหรับเจ้าหน้าที่และผู้ดูแลระบบ</div> : section !== 'population-review' ? null : <>
