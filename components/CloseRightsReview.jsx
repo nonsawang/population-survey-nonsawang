@@ -649,20 +649,37 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
                   <li className="mb-1">
                     <i
                       className={`fa-solid ${
-                        detail.isApproved ? 'fa-circle-check text-success' : 'fa-clock text-warning'
+                        detail.syncStatus === 'failed'
+                          ? 'fa-circle-exclamation text-danger'
+                          : detail.isApproved
+                          ? 'fa-circle-check text-success'
+                          : 'fa-clock text-warning'
                       } me-2`}
                     />
-                    2. อนุมัติส่ง LAN: <strong>{detail.isApproved ? 'อนุมัติแล้ว' : 'รออนุมัติส่ง LAN'}</strong>
+                    2. อนุมัติส่ง LAN:{' '}
+                    <strong>
+                      {detail.syncStatus === 'failed'
+                        ? 'นำเข้าไม่สำเร็จ (กดลองส่ง LAN ใหม่ด้านล่าง)'
+                        : detail.isApproved
+                        ? 'อนุมัติแล้ว'
+                        : 'รออนุมัติส่ง LAN'}
+                    </strong>
                   </li>
                   <li>
                     <i
                       className={`fa-solid ${
-                        detail.isImported ? 'fa-circle-check text-success' : 'fa-clock text-warning'
+                        detail.syncStatus === 'failed'
+                          ? 'fa-circle-xmark text-danger'
+                          : detail.isImported
+                          ? 'fa-circle-check text-success'
+                          : 'fa-clock text-warning'
                       } me-2`}
                     />
                     3. ตัวเชื่อม LAN สร้าง Visit ใน HOSxP:{' '}
                     <strong>
-                      {detail.isImported
+                      {detail.syncStatus === 'failed'
+                        ? `นำเข้าไม่สำเร็จ: ${detail.syncError || 'กรุณาตรวจสอบคิวส่ง HOSxP'}`
+                        : detail.isImported
                         ? `นำเข้าสำเร็จ (VN: ${detail.vn}${
                             detail.estimatedAmount > 0
                               ? ` • ${Number(detail.estimatedAmount).toFixed(2)} บ.`
@@ -683,6 +700,8 @@ export default function CloseRightsReview({ person, kpi, serviceName, date, resu
                     >
                       {preparingHosxp
                         ? 'กำลังอนุมัติส่งเข้าคิว LAN…'
+                        : detail.syncStatus === 'failed'
+                        ? '⚡ ลองอนุมัติส่งเข้าคิว LAN (HOSxP) อีกครั้ง'
                         : '⚡ อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที'}
                     </button>
                   </div>

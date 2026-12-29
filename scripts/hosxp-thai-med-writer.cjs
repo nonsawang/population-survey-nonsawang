@@ -394,7 +394,7 @@ async function writeThaiMedAttempt(
       found_allergy: 'N',
       smoking_type_id: Number(v.smokingTypeId || 1),
       drinking_type_id: Number(v.drinkingTypeId || 1),
-      staff: cfg.mapping.staff,
+      screen_dep: cfg.mapping.department,
     });
 
     // 4. Insert ovstdiag (Type 1 primary + Type 4 Thai Med Uxx)

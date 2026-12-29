@@ -264,6 +264,8 @@ async function runTests() {
   assert.equal(db.state.visitPttypes[0].pttype, '82');
   assert.equal(db.state.visitPttypes[0].pttype_number, 1);
   assert.equal(db.state.opdscreens.length, 1);
+  assert.equal('staff' in db.state.opdscreens[0], false);
+  assert.equal(db.state.opdscreens[0].screen_dep, '014');
   assert.equal(db.state.ovstdiags.length, 2);
   assert.equal(db.state.ovstdiags[0].icd10, 'M6263');
   assert.equal(db.state.ovstdiags[1].icd10, 'U7503');

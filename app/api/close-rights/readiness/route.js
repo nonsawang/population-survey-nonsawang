@@ -251,7 +251,12 @@ export async function POST(request) {
             message: `ต้องบันทึกบริการแพทย์แผนไทยของวันนี้ (${snap.today}) ก่อนปิดสิทธิ์`,
           });
         } else {
-          if (!snap.isApproved) {
+          if (snap.syncStatus === 'failed') {
+            blockers.push({
+              code: 'THAI_MED_IMPORT_FAILED',
+              message: `ตัวเชื่อม LAN นำเข้า HOSxP ไม่สำเร็จ: ${snap.syncError || 'กรุณาตรวจสอบคิวส่ง HOSxP'}`,
+            });
+          } else if (!snap.isApproved) {
             blockers.push({
               code: 'THAI_MED_APPROVAL_REQUIRED',
               message:
@@ -276,6 +281,8 @@ export async function POST(request) {
           hasTodayService: snap.hasTodayService,
           isApproved: snap.isApproved,
           isImported: snap.isImported,
+          syncStatus: snap.syncStatus,
+          syncError: snap.syncError,
           vn: snap.hosxpVn || snap.intent?.vn || null,
           estimatedAmount: snap.estimatedAmount,
           intent: snap.intent,
