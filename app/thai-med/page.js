@@ -1472,6 +1472,7 @@ export default function ThaiMedPage() {
                   preVerifiedCard={verifiedCard}
                   refreshTrigger={closeRefreshKey}
                   onVerifiedProofChange={setChildProof}
+                  onNextPerson={() => setSelected(null)}
                 />
               </div>
             )}

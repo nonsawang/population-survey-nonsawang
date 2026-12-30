@@ -16,8 +16,13 @@ import {
   verifyMobileCid13,
   shouldAutoPollReadiness,
 } from '@/lib/close-rights-identity.mjs';
+import {
+  deriveCloseRightsUiState,
+  playCloseNotificationTone,
+} from '@/lib/close-rights-ui-state.mjs';
 
 const MAX_AUTO_POLL_ROUNDS = 30;
+const SOUND_PREF_KEY = 'close_rights_sound_enabled_v1';
 
 const INTENT_STATE_LABELS = {
   pending: { badge: 'text-bg-info', text: 'อยู่ในคิวรอตัวเชื่อม LAN ส่งปิดสิทธิ์ สปสช.' },
@@ -48,6 +53,7 @@ export default function CloseRightsReview({
   refreshTrigger = 0,
   autoCloseOnVn = false,
   onVerifiedProofChange = null,
+  onNextPerson = null,
 }) {
   const price = closeRightsPrice(kpi);
   const [reading, setReading] = useState(false);
@@ -78,9 +84,36 @@ export default function CloseRightsReview({
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState('');
 
-  // Smart Auto-poll states
+  // Smart Auto-poll & UX states
   const [autoPollPaused, setAutoPollPaused] = useState(false);
   const [autoPollRound, setAutoPollRound] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [identityExpanded, setIdentityExpanded] = useState(false);
+  const [toastDismissed, setToastDismissed] = useState(false);
+  const [copiedAuthen, setCopiedAuthen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const notifiedKeyRef = useRef('');
+
+  useEffect(() => {
+    try {
+      const savedPref = window.localStorage.getItem(SOUND_PREF_KEY);
+      if (savedPref === '0') setSoundEnabled(false);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SOUND_PREF_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   const readinessLock = useRef(false);
   const submitLock = useRef(false);
@@ -619,6 +652,68 @@ export default function CloseRightsReview({
     : null;
   const isHep = kpi === 'HEP';
   const isThaiMed = kpi === 'THAI_MED';
+  const ui = deriveCloseRightsUiState({
+    kpi,
+    serviceKind,
+    readiness,
+    detail,
+    intent,
+    matched,
+    elapsedSec,
+  });
+
+  // Reset transient toast/timer state when switching person
+  useEffect(() => {
+    setElapsedSec(0);
+    setToastDismissed(false);
+    setIdentityExpanded(false);
+    setCopiedAuthen(false);
+    notifiedKeyRef.current = '';
+  }, [person?.personId, kpi, serviceKind]);
+
+  // Live elapsed timer while LAN is working
+  useEffect(() => {
+    if (ui.phase !== 'working') {
+      setElapsedSec(0);
+      return undefined;
+    }
+    const timer = setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [ui.phase]);
+
+  // Chime / vibration notification when transitioning into done or error
+  useEffect(() => {
+    if (ui.phase === 'done') {
+      const k = `done:${intent?.authenCode || intent?.vn || person?.personId || ''}`;
+      if (notifiedKeyRef.current !== k) {
+        notifiedKeyRef.current = k;
+        setToastDismissed(false);
+        if (soundEnabled) playCloseNotificationTone('success');
+      }
+    } else if (ui.phase === 'error') {
+      const k = `err:${readiness?.error || detail?.syncError || intent?.state || ''}`;
+      if (notifiedKeyRef.current !== k) {
+        notifiedKeyRef.current = k;
+        setToastDismissed(false);
+        if (soundEnabled) playCloseNotificationTone('error');
+      }
+    }
+  }, [ui.phase, intent?.authenCode, intent?.vn, intent?.state, readiness?.error, detail?.syncError, person?.personId, soundEnabled]);
+
+  const copyAuthenCode = async () => {
+    const code = String(intent?.authenCode || '').trim();
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedAuthen(true);
+      setTimeout(() => setCopiedAuthen(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const effectiveSatang = isHep
     ? detail?.estimatedAmount
       ? detail.estimatedAmount * 100
@@ -632,6 +727,53 @@ export default function CloseRightsReview({
   const kpiShortLabel = isHep ? 'HBV/HCV' : isThaiMed ? 'แพทย์แผนไทย' : 'FIT';
   const cleanCid13Count = cleanCidDigits(mobileCid13).length;
 
+  const cardBorderColor =
+    ui.phase === 'done'
+      ? '#16a34a'
+      : ui.phase === 'error'
+      ? '#dc2626'
+      : ui.phase === 'working'
+      ? ui.slowWarning
+        ? '#d97706'
+        : '#0284c7'
+      : ui.phase === 'verify'
+      ? '#f59e0b'
+      : '#cbd5e1';
+
+  const bannerCls =
+    ui.phase === 'done'
+      ? 'alert-success'
+      : ui.phase === 'error'
+      ? 'alert-danger'
+      : ui.phase === 'working'
+      ? ui.slowWarning
+        ? 'alert-warning'
+        : 'alert-info'
+      : ui.phase === 'verify'
+      ? 'alert-warning'
+      : 'bg-light border text-secondary-emphasis';
+
+  const nonDuplicateBlockers = (readiness?.blockers || []).filter(
+    (b) =>
+      ![
+        'CURRENT_DAY_FIT_REQUIRED',
+        'FIT_APPROVAL_REQUIRED',
+        'FIT_PREPARATION_REQUIRED',
+        'FIT_VISIT_REQUIRED',
+        'CURRENT_DAY_HEP_REQUIRED',
+        'HEP_APPROVAL_REQUIRED',
+        'HEP_VISIT_REQUIRED',
+        'CURRENT_DAY_THAI_MED_REQUIRED',
+        'THAI_MED_APPROVAL_REQUIRED',
+        'THAI_MED_VISIT_REQUIRED',
+        'THAI_MED_IMPORT_FAILED',
+      ].includes(b.code)
+  );
+
+  const showFloatingToast =
+    !toastDismissed &&
+    (ui.phase === 'working' || ui.phase === 'done' || (ui.phase === 'error' && Boolean(detail?.syncError || intent?.state === 'reconcile')));
+
   if (readiness?.transport === 'agent') {
     return (
       <AgentCloseReview
@@ -643,326 +785,329 @@ export default function CloseRightsReview({
   }
 
   return (
-    <section className="card border-warning mt-3" aria-label="ตรวจรายการก่อนปิดสิทธิ์">
-      <div className="card-body">
-        <div className="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
-          <h6 className="fw-bold mb-0">ปิดสิทธิ์โดยเจ้าหน้าที่ (สปสช.)</h6>
-          {intent ? (
-            <span className={`badge ${intentMeta.badge}`}>{intentMeta.text}</span>
-          ) : readiness?.canRequest ? (
-            <span className="badge text-bg-success">พร้อมส่งเข้าคิวปิดสิทธิ์ (VN: {detail?.vn})</span>
-          ) : readiness?.canPreQueue ? (
-            <span className="badge text-bg-primary">พร้อมกดปิดสิทธิ์ล่วงหน้า (ไม่ต้องรอ VN)</span>
-          ) : (
-            <span className="badge text-bg-warning">รอเตรียม Visit / ตรวจความพร้อม</span>
-          )}
+    <>
+      {/* Live Floating Status Toast (Set 2) */}
+      {showFloatingToast && (
+        <div
+          className="position-fixed start-50 translate-middle-x px-2"
+          style={{ top: 64, zIndex: 1050, width: 'max-content', maxWidth: '94vw' }}
+          role="status"
+          aria-live="polite"
+        >
+          <div
+            className={`shadow-lg rounded-pill d-flex align-items-center gap-2 px-3 py-2 small fw-bold ${
+              ui.phase === 'done'
+                ? 'bg-success text-white'
+                : ui.phase === 'error'
+                ? 'bg-danger text-white'
+                : ui.slowWarning
+                ? 'bg-warning text-dark'
+                : 'bg-dark text-white'
+            }`}
+          >
+            {ui.phase === 'working' && <span className="spinner-border spinner-border-sm flex-shrink-0" />}
+            <span>
+              {ui.phase === 'done'
+                ? `🎉 ปิดสิทธิ์สำเร็จ!${intent?.authenCode ? ` ${intent.authenCode}` : ''}`
+                : ui.phase === 'error'
+                ? `⚠️ ${intent?.state === 'reconcile' ? 'รอตรวจผล สปสช.' : 'นำเข้า HOSxP ไม่สำเร็จ'}`
+                : intent?.vn
+                ? `กำลังปิดสิทธิ์ สปสช. (${elapsedSec} วิ)`
+                : `กำลังออก VN${intent?.awaitingVn ? ' + ปิดสิทธิ์' : ''} (${elapsedSec} วิ)`}
+            </span>
+            {ui.phase === 'working' && (
+              <button
+                type="button"
+                className="btn btn-sm btn-light rounded-pill py-0 px-2 fw-bold"
+                style={{ fontSize: '.72rem' }}
+                disabled={checking}
+                onClick={checkReadiness}
+              >
+                ตรวจทันที
+              </button>
+            )}
+            {ui.phase === 'done' && intent?.authenCode && (
+              <button
+                type="button"
+                className="btn btn-sm btn-light text-success rounded-pill py-0 px-2 fw-bold"
+                style={{ fontSize: '.72rem' }}
+                onClick={copyAuthenCode}
+              >
+                {copiedAuthen ? 'คัดลอกแล้ว ✓' : 'คัดลอก'}
+              </button>
+            )}
+            {ui.phase === 'done' && onNextPerson && (
+              <button
+                type="button"
+                className="btn btn-sm btn-warning text-dark rounded-pill py-0 px-2 fw-bold"
+                style={{ fontSize: '.72rem' }}
+                onClick={onNextPerson}
+              >
+                คนถัดไป →
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm py-0 px-1 text-reset border-0 bg-transparent"
+              aria-label="ปิดการแจ้งเตือน"
+              onClick={() => setToastDismissed(true)}
+            >
+              ×
+            </button>
+          </div>
         </div>
-        <p className="small text-muted mb-2">
-          ยืนยันตัวตน (อ่านบัตร หรือ โหมดมือถือ) → ตรวจสถานะ VN จาก HOSxP → กดยืนยันเข้าคิวปิดสิทธิ์ด้วยตนเอง
-        </p>
+      )}
 
-        {/* แสดงสถานะคิวปิดสิทธิ์หากเคยส่งคำขอแล้ว */}
-        {intent && (
-          <div className="alert alert-success small mb-3" role="status">
-            <div className="fw-bold mb-1">
-              <i className="fa-solid fa-circle-check me-1" />
-              สถานะคิวปิดสิทธิ์: {intentMeta.text}
+      <section
+        className="card mt-3 shadow-sm"
+        style={{ borderRadius: 16, border: `1.5px solid ${cardBorderColor}` }}
+        aria-label="ตรวจรายการก่อนปิดสิทธิ์"
+      >
+        <div className="card-body p-3">
+          {/* Compact Header */}
+          <div className="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-2">
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              <h6 className="fw-bold mb-0">ปิดสิทธิ์ สปสช.</h6>
+              <span className={`badge rounded-pill ${ui.badge.cls}`}>{ui.badge.text}</span>
             </div>
-            <div>
-              {intent.vn ? (
-                <>
-                  VN: <strong>{intent.vn}</strong>
-                </>
-              ) : (
-                <strong>รอตัวเชื่อม LAN สร้าง VN ใน HOSxP</strong>
-              )}
-              {intent.totalAmount > 0 && <span> • ยอด {Number(intent.totalAmount).toFixed(2)} บ.</span>}
-              {intent.id && (
-                <>
-                  {' '}
-                  • รหัสคำขอ: <code>{intent.id}</code>
-                </>
-              )}
+            <div className="d-flex align-items-center gap-1">
+              <button
+                type="button"
+                className="btn btn-sm btn-light border rounded-circle d-inline-flex align-items-center justify-content-center"
+                style={{ width: 32, height: 32 }}
+                title={soundEnabled ? 'ปิดเสียงแจ้งเตือน' : 'เปิดเสียงแจ้งเตือน'}
+                aria-label={soundEnabled ? 'ปิดเสียงแจ้งเตือน' : 'เปิดเสียงแจ้งเตือน'}
+                onClick={toggleSound}
+              >
+                {soundEnabled ? '🔔' : '🔕'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-light border rounded-circle d-inline-flex align-items-center justify-content-center"
+                style={{ width: 32, height: 32 }}
+                title="รีเฟรชสถานะความพร้อม / เลข VN"
+                aria-label="รีเฟรชสถานะความพร้อม / เลข VN"
+                disabled={checking || reading || busy}
+                onClick={restartAutoPoll}
+              >
+                <i className={`fa-solid fa-rotate ${checking ? 'fa-spin' : ''}`} />
+              </button>
             </div>
-            {intent.authenCode && (
-              <div className="mt-1">
-                Authen Code: <strong className="text-success">{intent.authenCode}</strong>
-                {intent.seq && (
-                  <span>
-                    {' '}
-                    • Seq: <strong>{intent.seq}</strong>
-                  </span>
+          </div>
+
+          {/* 4-Step Horizontal Stepper (Set 1) */}
+          <div
+            className="d-grid gap-1 mb-2"
+            style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}
+            role="list"
+            aria-label="ขั้นตอนการปิดสิทธิ์"
+          >
+            {ui.steps.map((st, idx) => {
+              const circleStyle =
+                st.state === 'done'
+                  ? { background: '#16a34a', color: '#fff', borderColor: '#16a34a' }
+                  : st.state === 'error'
+                  ? { background: '#dc2626', color: '#fff', borderColor: '#dc2626' }
+                  : st.state === 'working'
+                  ? { background: '#0284c7', color: '#fff', borderColor: '#0284c7' }
+                  : st.state === 'active'
+                  ? { background: '#fff', color: '#0f172a', borderColor: '#0284c7' }
+                  : { background: '#f1f5f9', color: '#64748b', borderColor: '#cbd5e1' };
+              return (
+                <div
+                  key={st.key}
+                  role="listitem"
+                  className="text-center p-1 rounded-3 position-relative"
+                  style={{ background: st.state === 'working' ? '#f0f9ff' : 'transparent' }}
+                >
+                  <div
+                    className="mx-auto d-flex align-items-center justify-content-center rounded-circle fw-bold mb-1"
+                    style={{ width: 26, height: 26, fontSize: '.75rem', border: '2px solid', ...circleStyle }}
+                  >
+                    {st.state === 'done' ? (
+                      '✓'
+                    ) : st.state === 'error' ? (
+                      '!'
+                    ) : st.state === 'working' ? (
+                      <span className="spinner-border spinner-border-sm" style={{ width: 12, height: 12, borderWidth: 2 }} />
+                    ) : (
+                      st.num
+                    )}
+                  </div>
+                  <div
+                    className={`fw-semibold text-truncate ${st.state === 'pending' ? 'text-muted' : 'text-dark'}`}
+                    style={{ fontSize: '.72rem', lineHeight: 1.15 }}
+                  >
+                    {st.label}
+                  </div>
+                  {st.sub && (
+                    <div
+                      className={`text-truncate ${st.state === 'error' ? 'text-danger' : 'text-muted'}`}
+                      style={{ fontSize: '.64rem', lineHeight: 1.15 }}
+                    >
+                      {st.sub}
+                    </div>
+                  )}
+                  {idx < 3 && (
+                    <span
+                      aria-hidden="true"
+                      className="position-absolute top-0 end-0 translate-middle-y text-muted"
+                      style={{ marginTop: 18, marginRight: -5, fontSize: '.65rem' }}
+                    >
+                      ›
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Success Hero Card (Set 3) */}
+          {ui.phase === 'done' ? (
+            <div className="p-3 rounded-3 mb-2" style={{ background: '#f0fdf4', border: '1.5px solid #86efac' }}>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                  <div className="small fw-bold text-success mb-1">🎉 ปิดสิทธิ์ สปสช. สำเร็จครบถ้วน</div>
+                  {intent?.authenCode && (
+                    <div className="h5 fw-bold mb-1 text-dark" style={{ letterSpacing: '0.03em' }}>
+                      {intent.authenCode}
+                    </div>
+                  )}
+                  <div className="small text-muted">
+                    VN: <strong>{intent?.vn || detail?.vn || '-'}</strong>
+                    {intent?.seq && <> • Seq: <strong>{intent.seq}</strong></>}
+                    {intent?.totalAmount > 0 && <> • {Number(intent.totalAmount).toFixed(2)} บ.</>}
+                  </div>
+                </div>
+                <div className="d-flex gap-2 flex-wrap">
+                  {intent?.authenCode && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-success rounded-pill fw-bold px-3"
+                      onClick={copyAuthenCode}
+                    >
+                      {copiedAuthen ? '✓ คัดลอกแล้ว' : '📋 คัดลอก Authen'}
+                    </button>
+                  )}
+                  {onNextPerson && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-success rounded-pill fw-bold px-3"
+                      onClick={onNextPerson}
+                    >
+                      รับคนถัดไป →
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* Single-line Next-Action Strip (Set 1 + Set 3) */
+            <div
+              className={`alert ${bannerCls} py-2 px-3 small d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2`}
+              style={{ borderRadius: 12 }}
+              role="status"
+            >
+              <div className="fw-semibold">
+                {ui.phase === 'working' && (
+                  <span className="spinner-border spinner-border-sm me-2" />
+                )}
+                {ui.nextAction}
+              </div>
+              <div className="d-flex gap-1 flex-wrap">
+                {ui.isRecorded && !ui.isApproved && (
+                  <button
+                    type="button"
+                    className={`btn btn-sm fw-bold rounded-pill px-3 ${ui.phase === 'error' ? 'btn-danger' : 'btn-warning'}`}
+                    disabled={preparingHosxp || busy}
+                    onClick={quickApproveAndPrepare}
+                  >
+                    {preparingHosxp
+                      ? 'กำลังส่ง LAN…'
+                      : detail?.syncStatus === 'failed'
+                      ? '⚡ ลองส่ง LAN ใหม่'
+                      : '⚡ อนุมัติส่ง LAN'}
+                  </button>
+                )}
+                {kpi === 'FOBT' && ui.isRecorded && ui.isApproved && !ui.isPrepared && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-warning fw-bold rounded-pill px-3"
+                    disabled={preparingHosxp || busy}
+                    onClick={quickApproveAndPrepare}
+                  >
+                    {preparingHosxp ? 'กำลังเตรียม…' : '⚡ เตรียมส่ง HOSxP'}
+                  </button>
+                )}
+                {autoPoll.active && !autoPollPaused && autoPollRound < MAX_AUTO_POLL_ROUNDS && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-light border rounded-pill py-0 px-2"
+                      style={{ minHeight: 28 }}
+                      disabled={checking || busy}
+                      onClick={checkReadiness}
+                    >
+                      ตรวจทันที
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-secondary rounded-pill py-0 px-2"
+                      style={{ minHeight: 28 }}
+                      onClick={() => setAutoPollPaused(true)}
+                    >
+                      หยุดรอ
+                    </button>
+                  </>
+                )}
+                {autoPoll.active && (autoPollPaused || autoPollRound >= MAX_AUTO_POLL_ROUNDS) && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary rounded-pill py-0 px-2"
+                    style={{ minHeight: 28 }}
+                    disabled={checking || busy}
+                    onClick={restartAutoPoll}
+                  >
+                    เริ่มรอใหม่
+                  </button>
                 )}
               </div>
-            )}
-          </div>
-        )}
-
-        {/* แสดงสถานะความพร้อมสำหรับ FIT หรือ HBV/HCV */}
-        {detail && (
-          <div className="border rounded p-3 mb-3 bg-light small">
-            <div className="d-flex justify-content-between align-items-center mb-2">
-              <strong>สถานะความพร้อมของผู้รับบริการรายนี้</strong>
-              {detail.vn && <span className="badge bg-primary">VN: {detail.vn}</span>}
             </div>
+          )}
 
-            {isThaiMed ? (
-              <>
-                <ul className="list-unstyled mb-0">
-                  <li className="mb-1">
-                    <i
-                      className={`fa-solid ${
-                        detail.hasTodayService ? 'fa-circle-check text-success' : 'fa-circle-xmark text-danger'
-                      } me-2`}
-                    />
-                    1. บันทึก{serviceKind === 'herbal' ? 'จ่ายยาสมุนไพร' : serviceKind === 'massage' ? 'หัตถการนวด' : 'บริการแพทย์แผนไทย'}วันนี้ ({detail.today}):{' '}
-                    <strong>
-                      {detail.hasTodayService
-                        ? `บันทึกแล้ว (${detail.serviceText || detail.cc || 'พร้อม'})`
-                        : 'ยังไม่ได้บันทึกบริการของวันนี้'}
-                    </strong>
-                  </li>
-                  <li className="mb-1">
-                    <i
-                      className={`fa-solid ${
-                        detail.syncStatus === 'failed'
-                          ? 'fa-circle-exclamation text-danger'
-                          : detail.isApproved
-                          ? 'fa-circle-check text-success'
-                          : 'fa-clock text-warning'
-                      } me-2`}
-                    />
-                    2. อนุมัติส่ง LAN:{' '}
-                    <strong>
-                      {detail.syncStatus === 'failed'
-                        ? 'นำเข้าไม่สำเร็จ (กดลองส่ง LAN ใหม่ด้านล่าง)'
-                        : detail.isApproved
-                        ? 'อนุมัติแล้ว'
-                        : 'รออนุมัติส่ง LAN'}
-                    </strong>
-                  </li>
-                  <li>
-                    <i
-                      className={`fa-solid ${
-                        detail.syncStatus === 'failed'
-                          ? 'fa-circle-xmark text-danger'
-                          : detail.isImported
-                          ? 'fa-circle-check text-success'
-                          : 'fa-clock text-warning'
-                      } me-2`}
-                    />
-                    3. ตัวเชื่อม LAN สร้าง Visit ใน HOSxP:{' '}
-                    <strong>
-                      {detail.syncStatus === 'failed'
-                        ? `นำเข้าไม่สำเร็จ: ${detail.syncError || 'กรุณาตรวจสอบคิวส่ง HOSxP'}`
-                        : detail.isImported
-                        ? `นำเข้าสำเร็จ (VN: ${detail.vn}${
-                            detail.estimatedAmount > 0
-                              ? ` • ${Number(detail.estimatedAmount).toFixed(2)} บ.`
-                              : ''
-                          })`
-                        : 'รอตัวเชื่อม LAN นำเข้า HOSxP'}
-                    </strong>
-                  </li>
-                </ul>
-
-                {detail.hasTodayService && !detail.isApproved && (
-                  <div className="mt-2 pt-2 border-top">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-warning fw-bold w-100"
-                      disabled={preparingHosxp || busy}
-                      onClick={quickApproveAndPrepare}
-                    >
-                      {preparingHosxp
-                        ? 'กำลังอนุมัติส่งเข้าคิว LAN…'
-                        : detail.syncStatus === 'failed'
-                        ? '⚡ ลองอนุมัติส่งเข้าคิว LAN (HOSxP) อีกครั้ง'
-                        : '⚡ อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที'}
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : isHep ? (
-              <>
-                <ul className="list-unstyled mb-0">
-                  <li className="mb-1">
-                    <i
-                      className={`fa-solid ${
-                        detail.hasTodayHep ? 'fa-circle-check text-success' : 'fa-circle-xmark text-danger'
-                      } me-2`}
-                    />
-                    1. บันทึกผลแยก HBV / HCV ของวันนี้ ({detail.today}):{' '}
-                    <strong>
-                      {detail.hasTodayHep
-                        ? `บันทึกแล้ว (${virusLabel(detail.hbvResult, detail.hcvResult)})`
-                        : 'ยังไม่ได้บันทึกผลแยกของวันนี้'}
-                    </strong>
-                  </li>
-                  <li className="mb-1">
-                    <i
-                      className={`fa-solid ${
-                        detail.isApproved ? 'fa-circle-check text-success' : 'fa-clock text-warning'
-                      } me-2`}
-                    />
-                    2. อนุมัติผลคัดกรองส่ง LAN: <strong>{detail.isApproved ? 'อนุมัติแล้ว' : 'รออนุมัติส่ง LAN'}</strong>
-                  </li>
-                  <li>
-                    <i
-                      className={`fa-solid ${
-                        detail.isImported ? 'fa-circle-check text-success' : 'fa-clock text-warning'
-                      } me-2`}
-                    />
-                    3. ตัวเชื่อม LAN สร้าง Visit ใน HOSxP:{' '}
-                    <strong>
-                      {detail.isImported
-                        ? `นำเข้าสำเร็จ (VN: ${detail.vn}${
-                            detail.writtenViruses?.length ? ` • ${detail.writtenViruses.join('+')}` : ''
-                          }${
-                            detail.skippedViruses?.length ? ` • ข้ามเดิม: ${detail.skippedViruses.join(',')}` : ''
-                          })`
-                        : 'รอตัวเชื่อม LAN นำเข้า HOSxP'}
-                    </strong>
-                  </li>
-                </ul>
-
-                {detail.hasTodayHep && !detail.isApproved && (
-                  <div className="mt-2 pt-2 border-top">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-warning fw-bold w-100"
-                      disabled={preparingHosxp || busy}
-                      onClick={quickApproveAndPrepare}
-                    >
-                      {preparingHosxp
-                        ? 'กำลังอนุมัติส่งเข้าคิว LAN…'
-                        : '⚡ อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที'}
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : (
-              <>
-                <ul className="list-unstyled mb-0">
-                  <li className="mb-1">
-                    <i
-                      className={`fa-solid ${
-                        detail.hasTodayFit ? 'fa-circle-check text-success' : 'fa-circle-xmark text-danger'
-                      } me-2`}
-                    />
-                    1. บันทึกผล FIT ของวันนี้ ({detail.today}):{' '}
-                    <strong>{detail.hasTodayFit ? `บันทึกแล้ว (${detail.result})` : 'ยังไม่ได้บันทึกผลของวันนี้'}</strong>
-                  </li>
-                  <li className="mb-1">
-                    <i
-                      className={`fa-solid ${
-                        detail.isApproved ? 'fa-circle-check text-success' : 'fa-clock text-warning'
-                      } me-2`}
-                    />
-                    2. อนุมัติผลคัดกรอง: <strong>{detail.isApproved ? 'อนุมัติแล้ว' : 'รออนุมัติผล'}</strong>
-                  </li>
-                  <li className="mb-1">
-                    <i
-                      className={`fa-solid ${
-                        detail.isPrepared ? 'fa-circle-check text-success' : 'fa-clock text-warning'
-                      } me-2`}
-                    />
-                    3. เตรียมรายการส่ง HOSxP:{' '}
-                    <strong>{detail.isPrepared ? `เตรียมแล้ว (${detail.labResult})` : 'รอเตรียมรายการ'}</strong>
-                  </li>
-                  <li>
-                    <i
-                      className={`fa-solid ${
-                        detail.isImported ? 'fa-circle-check text-success' : 'fa-clock text-warning'
-                      } me-2`}
-                    />
-                    4. ตัวเชื่อม LAN สร้าง Visit ใน HOSxP:{' '}
-                    <strong>
-                      {detail.isImported
-                        ? `นำเข้าสำเร็จ (VN: ${detail.vn}${
-                            detail.labOrderNumber ? ` • ใบแล็บ ${detail.labOrderNumber}` : ''
-                          })`
-                        : 'รอตัวเชื่อม LAN นำเข้า HOSxP'}
-                    </strong>
-                  </li>
-                </ul>
-
-                {detail.hasTodayFit && (!detail.isApproved || !detail.isPrepared) && (
-                  <div className="mt-2 pt-2 border-top">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-warning fw-bold w-100"
-                      disabled={preparingHosxp || busy}
-                      onClick={quickApproveAndPrepare}
-                    >
-                      {preparingHosxp
-                        ? 'กำลังอนุมัติและส่งเข้าคิว HOSxP…'
-                        : '⚡ อนุมัติผลและส่งเข้าคิวสร้าง VN (HOSxP) ทันที'}
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {/* Smart Auto-poll Status Box */}
-        {autoPoll.active && (
-          <div
-            className="alert alert-info py-2 px-3 small d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3"
-            role="status"
-          >
-            <div>
-              {!autoPollPaused && autoPollRound < MAX_AUTO_POLL_ROUNDS ? (
-                <>
-                  <span className="spinner-border spinner-border-sm me-2" />
-                  {autoPoll.reason === 'intent'
-                    ? `กำลังติดตามผลปิดสิทธิ์ / Authen Code อัตโนมัติ (รอบที่ ${autoPollRound + 1}/${MAX_AUTO_POLL_ROUNDS})`
-                    : `กำลังรอเลข VN จาก HOSxP อัตโนมัติ (รอบที่ ${autoPollRound + 1}/${MAX_AUTO_POLL_ROUNDS} • ตรวจทุก 3 วิ)`}
-                </>
-              ) : (
-                <span>หยุดรออัตโนมัติแล้ว ({autoPollRound}/{MAX_AUTO_POLL_ROUNDS} รอบ)</span>
-              )}
-            </div>
-            <div className="d-flex gap-1">
-              {!autoPollPaused && autoPollRound < MAX_AUTO_POLL_ROUNDS ? (
-                <>
+          {/* Collapsible Step 1: Identity Verification (Card Reader OR Mobile Verification) */}
+          {!intent && ui.shouldCollapseIdentity && !identityExpanded ? (
+            <div className="mb-2">
+              {matched ? (
+                <div
+                  className="d-flex flex-wrap justify-content-between align-items-center gap-2 px-3 py-2 rounded-3 small"
+                  style={{ background: '#f0fdf4', border: '1px solid #bbf7d0' }}
+                >
+                  <span className="fw-semibold text-success">
+                    ✅ ยืนยันตัวตนแล้ว ({cardVerifiedVia || 'อ่านบัตรแล้ว'})
+                  </span>
                   <button
                     type="button"
-                    className="btn btn-sm btn-light border py-0 px-2"
-                    style={{ minHeight: 30 }}
-                    disabled={checking || busy}
-                    onClick={checkReadiness}
+                    className="btn btn-sm btn-link p-0 text-decoration-none fw-semibold"
+                    onClick={() => setIdentityExpanded(true)}
                   >
-                    ตรวจทันที
+                    เปลี่ยนวิธี
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-secondary py-0 px-2"
-                    style={{ minHeight: 30 }}
-                    onClick={() => setAutoPollPaused(true)}
-                  >
-                    หยุดรอ
-                  </button>
-                </>
+                </div>
               ) : (
                 <button
                   type="button"
-                  className="btn btn-sm btn-primary py-0 px-2"
-                  style={{ minHeight: 30 }}
-                  disabled={checking || busy}
-                  onClick={restartAutoPoll}
+                  className="btn btn-sm btn-outline-secondary w-100 rounded-pill py-2"
+                  onClick={() => setIdentityExpanded(true)}
                 >
-                  เริ่มรออัตโนมัติอีกครั้ง
+                  🪪 ยืนยันตัวตนล่วงหน้า (อ่านบัตร / โหมดมือถือ)
                 </button>
               )}
             </div>
-          </div>
-        )}
+          ) : null}
 
-        {/* Step 1: Identity Verification (Card Reader OR Mobile Verification) */}
-        {!intent && (
-          <div className="mb-2">
+          {!intent && (!ui.shouldCollapseIdentity || identityExpanded) && (
+            <div className="mb-2">
             <div className="btn-group w-100 mb-2" role="group" aria-label="เลือกวิธียืนยันตัวตน">
               <button
                 type="button"
@@ -1217,58 +1362,28 @@ export default function CloseRightsReview({
           </p>
         )}
 
-        {matched && (
+        {matched && !intent && (
           <>
-            <h6 className="fw-bold mt-2">2. ตรวจรายการคัดกรองที่เลือก</h6>
-            <dl className="row small mb-2">
-              <dt className="col-4">ผู้รับบริการ</dt>
-              <dd className="col-8">{person.name}</dd>
-              <dt className="col-4">เลขบัตร</dt>
-              <dd className="col-8">{maskedScreeningCid(person.cid)}</dd>
-              <dt className="col-4">การยืนยันตัวตน</dt>
-              <dd className="col-8 fw-semibold text-success">{cardVerifiedVia || 'ยืนยันแล้ว'}</dd>
-              <dt className="col-4">บริการ</dt>
-              <dd className="col-8">{serviceName}</dd>
-              <dt className="col-4">วันที่คัดกรอง</dt>
-              <dd className="col-8">{date || 'ยังไม่ระบุ'}</dd>
-              <dt className="col-4">ผลคัดกรอง</dt>
-              <dd className="col-8">
-                {isHep ? virusLabel(detail?.hbvResult, detail?.hcvResult) || result || 'ยังไม่ระบุ' : result || 'ยังไม่ระบุ'}
-                {!saved && ' (ยังไม่ได้บันทึกการเปลี่ยนแปลง)'}
-              </dd>
-              {detail?.vn && (
-                <>
-                  <dt className="col-4">เลข Visit (VN)</dt>
-                  <dd className="col-8 fw-bold text-success">{detail.vn}</dd>
-                </>
-              )}
-            </dl>
-            <div className="border rounded p-3 mb-3 bg-light">
-              <h6 className="fw-bold">ค่าบริการที่ต้องตรวจสอบ</h6>
-              <dl className="row small mb-0">
-                <dt className="col-7">ค่าบริการรวมต่อคน</dt>
-                <dd className="col-5 text-end fw-bold">{effectiveBahtText}</dd>
-                <dt className="col-7">{isThaiMed ? 'ยอดที่เบิกได้ตามสิทธิ' : 'ยอดที่เบิกได้ (PP)'}</dt>
-                <dd className="col-5 text-end">{effectiveSatang > 0 ? effectiveBahtText : 'รอตรวจสิทธิ'}</dd>
-                <dt className="col-7">ยอดที่ผู้ป่วยต้องชำระ</dt>
-                <dd className="col-5 text-end">0.00 บาท</dd>
-              </dl>
-              <p className="small text-muted mb-0">
+            <div className="border rounded-3 p-2 px-3 mb-2 bg-light small">
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                  <strong>{person.name}</strong> • {maskedScreeningCid(person.cid)}
+                  {detail?.vn && <span className="badge bg-primary ms-1">VN: {detail.vn}</span>}
+                </div>
+                <div className="fw-bold text-success">{effectiveBahtText}</div>
+              </div>
+              <div className="text-muted mt-1" style={{ fontSize: '.74rem' }}>
                 {isThaiMed
-                  ? `รหัสบริการ PG0060001 (${effectiveBahtText}) ตัวเชื่อม LAN จะตรวจสอบสิทธิจริงใน HOSxP (ovst.pttype) และยอดรวมหัตถการ+ยาสมุนไพรก่อนยิง API สปสช.`
+                  ? `PG0060001 • ตรวจสอบสิทธิจริงใน HOSxP (ovst.pttype) และยอดรวมก่อนยิง สปสช.`
                   : isHep
-                  ? `รหัสบริการ PG0060001 (${effectiveBahtText}${
-                      detail?.writtenViruses?.length ? ` สำหรับ ${detail.writtenViruses.join(' + ')}` : ''
-                    }) ตัวเชื่อม LAN จะตรวจสอบยอดจริงใน HOSxP ก่อนยิง API สปสช.`
-                  : price
-                  ? 'รหัสบริการ PG0060001 (60.00 บาท) ตัวเชื่อม LAN จะตรวจสอบรายการค่าใช้จ่ายและสิทธิจริงใน HOSxP ก่อนยิง API สปสช.'
-                  : 'ต้องตรวจรายการค่าใช้จ่ายใน HOSxP ก่อนปิดสิทธิ์'}
-              </p>
+                  ? `PG0060001${detail?.writtenViruses?.length ? ` (${detail.writtenViruses.join(' + ')})` : ''} • ตรวจยอดจริงใน HOSxP ก่อนยิง สปสช.`
+                  : 'PG0060001 • ตรวจรายการค่าใช้จ่ายและสิทธิจริงใน HOSxP ก่อนยิง สปสช.'}
+              </div>
             </div>
-            <label className="d-flex gap-2 align-items-start mb-3">
+            <label className="d-flex gap-2 align-items-start small mb-2" style={{ cursor: 'pointer' }}>
               <input
                 type="checkbox"
-                className="form-check-input"
+                className="form-check-input mt-0"
                 checked={reviewed}
                 disabled={!saved || busy || Boolean(intent)}
                 onChange={(e) => setReviewed(e.target.checked)}
@@ -1278,69 +1393,52 @@ export default function CloseRightsReview({
           </>
         )}
 
-        <button
-          type="button"
-          className="btn btn-outline-secondary w-100 mb-2"
-          disabled={checking || reading || busy}
-          onClick={restartAutoPoll}
-        >
-          {checking ? 'กำลังตรวจความพร้อม…' : 'รีเฟรชสถานะความพร้อม / เลข VN'}
-        </button>
-
-        {readiness?.error && (
-          <div className="alert alert-danger small" role="alert">
-            {readiness.error}
-          </div>
-        )}
-
-        {readiness && !readiness.error && readiness.blockers?.length > 0 && !intent && (
-          <div className="alert alert-warning small" role="status">
-            <strong>ขั้นตอนที่ต้องทำก่อนกดยืนยันปิดสิทธิ์:</strong>
-            <ul className="mb-0 mt-1">
-              {readiness.blockers.map((item) => (
+        {nonDuplicateBlockers.length > 0 && !intent && (
+          <div className="alert alert-warning small py-2 mb-2" role="status">
+            <ul className="mb-0 ps-3">
+              {nonDuplicateBlockers.map((item) => (
                 <li key={item.code}>{item.message}</li>
               ))}
             </ul>
           </div>
         )}
 
-        <button
-          type="button"
-          className={`btn w-100 ${readiness?.canPreQueue && !readiness?.canRequest ? 'btn-success fw-bold' : 'btn-primary'}`}
-          style={{ minHeight: 44 }}
-          onClick={() => requestClose()}
-          disabled={
-            submitting ||
-            requested ||
-            Boolean(intent) ||
-            !matched ||
-            !reviewed ||
-            !saved ||
-            busy ||
-            (readiness?.canRequest !== true && readiness?.canPreQueue !== true)
-          }
-          aria-describedby="close-rights-disabled-reason"
-        >
-          {submitting
-            ? 'กำลังรับคำยืนยัน…'
-            : intent || requested
-            ? `✓ ส่งเข้าคิวปิดสิทธิ์ ${kpiShortLabel} แล้ว`
-            : readiness?.canPreQueue && !readiness?.canRequest
-            ? `⚡ 3. ยืนยันปิดสิทธิ์ล่วงหน้า ${kpiShortLabel} (ปิดทันทีที่ได้ VN)`
-            : `3. ยืนยันเข้าคิวปิดสิทธิ์ ${kpiShortLabel}`}
-        </button>
-        <p id="close-rights-disabled-reason" className="small text-muted mt-2 mb-0">
-          {intent
-            ? intent.vn
-              ? `รายการนี้อยู่ในระบบปิดสิทธิ์แล้ว (VN: ${intent.vn})`
-              : 'ส่งคำสั่งปิดสิทธิ์ล่วงหน้าแล้ว — ตัวเชื่อม LAN จะออก VN และปิดสิทธิ์อัตโนมัติในรอบเดียว'
-            : readiness?.canPreQueue && !readiness?.canRequest
-            ? 'ไม่ต้องรอเลข VN — กดยืนยันล่วงหน้าได้ทันที ตัวเชื่อม LAN จะออก VN แล้วปิดสิทธิ์ สปสช. ต่อให้ในรอบเดียวกัน'
-            : readiness?.canRequest
-            ? 'พร้อมส่งเข้าคิวปิดสิทธิ์ — กรุณายืนยันตัวตนและติ๊กยืนยันด้านบนเพื่อกดปุ่มที่ 3'
-            : 'เมื่อบันทึกผลของวันนี้ อนุมัติผล และตัวเชื่อม LAN สร้าง VN ใน HOSxP แล้ว ปุ่มยืนยันปิดสิทธิ์จะเปิดให้กดทันที'}
-        </p>
+        {!intent && (readiness?.canRequest || readiness?.canPreQueue || matched) && (
+          <>
+            <button
+              type="button"
+              className={`btn w-100 ${readiness?.canPreQueue && !readiness?.canRequest ? 'btn-success fw-bold' : 'btn-primary fw-bold'}`}
+              style={{ minHeight: 44, borderRadius: 12 }}
+              onClick={() => requestClose()}
+              disabled={
+                submitting ||
+                requested ||
+                Boolean(intent) ||
+                !matched ||
+                !reviewed ||
+                !saved ||
+                busy ||
+                (readiness?.canRequest !== true && readiness?.canPreQueue !== true)
+              }
+              aria-describedby="close-rights-disabled-reason"
+            >
+              {submitting
+                ? 'กำลังรับคำยืนยัน…'
+                : readiness?.canPreQueue && !readiness?.canRequest
+                ? `⚡ ยืนยันปิดสิทธิ์ล่วงหน้า ${kpiShortLabel} (ปิดทันทีที่ได้ VN)`
+                : `ยืนยันเข้าคิวปิดสิทธิ์ ${kpiShortLabel}`}
+            </button>
+            <p id="close-rights-disabled-reason" className="small text-muted mt-1 mb-0">
+              {readiness?.canPreQueue && !readiness?.canRequest
+                ? 'ไม่ต้องรอเลข VN — LAN จะออก VN และปิดสิทธิ์ต่อทันทีในรอบเดียว'
+                : readiness?.canRequest
+                ? 'ยืนยันตัวตนและติ๊กตรวจข้อมูลด้านบนเพื่อกดปิดสิทธิ์'
+                : 'รอบันทึก/อนุมัติและออก VN ใน HOSxP'}
+            </p>
+          </>
+        )}
       </div>
     </section>
+    </>
   );
 }

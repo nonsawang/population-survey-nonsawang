@@ -1361,6 +1361,7 @@ export default function ScreeningPage() {
                     refreshTrigger={closeRefreshKey}
                     autoCloseOnVn={currentKPI === 'FOBT' && autoCloseFobt}
                     onVerifiedProofChange={setChildProof}
+                    onNextPerson={() => { if (canLeave()) setSelected(null); }}
                   />
                 </div>
               )}
